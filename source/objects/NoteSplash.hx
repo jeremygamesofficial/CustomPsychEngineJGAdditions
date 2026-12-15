@@ -156,24 +156,49 @@ class NoteSplash extends FlxSprite
 
 	public static function precacheConfig(skin:String)
 	{
+		if(skin == null || skin.trim().length < 1) return null;
 		if(configs.exists(skin)) return configs.get(skin);
 
 		var path:String = Paths.getPath('images/$skin.txt', TEXT, true);
 		var configFile:Array<String> = CoolUtil.coolTextFile(path);
-		if(configFile.length < 1) return null;
+		if(configFile == null || configFile.length < 2) return null;
 		
-		var framerates:Array<String> = configFile[1].split(' ');
+		var anim:String = configFile[0].trim();
+		if(anim.length < 1) return null;
+
+		var minFps:Int = 22;
+		var maxFps:Int = 26;
+		var framerates:Array<String> = StringTools.replace(configFile[1].trim(), '\t', ' ').split(' ');
+		while(framerates.remove('')) {}
+		if(framerates.length >= 2)
+		{
+			var parsedMin:Null<Int> = Std.parseInt(framerates[0]);
+			var parsedMax:Null<Int> = Std.parseInt(framerates[1]);
+			if(parsedMin != null && parsedMin > 0) minFps = parsedMin;
+			if(parsedMax != null && parsedMax > 0) maxFps = parsedMax;
+		}
+		if(maxFps < minFps) maxFps = minFps;
+
 		var offs:Array<Array<Float>> = [];
 		for (i in 2...configFile.length)
 		{
-			var animOffs:Array<String> = configFile[i].split(' ');
-			offs.push([Std.parseFloat(animOffs[0]), Std.parseFloat(animOffs[1])]);
+			var line:String = configFile[i].trim();
+			if(line.length < 1) continue;
+
+			var animOffs:Array<String> = StringTools.replace(line, '\t', ' ').split(' ');
+			while(animOffs.remove('')) {}
+			var x:Float = animOffs.length > 0 ? Std.parseFloat(animOffs[0]) : 0;
+			var y:Float = animOffs.length > 1 ? Std.parseFloat(animOffs[1]) : 0;
+			if(Math.isNaN(x)) x = 0;
+			if(Math.isNaN(y)) y = 0;
+			offs.push([x, y]);
 		}
+		if(offs.length < 1) offs.push([0, 0]);
 
 		var config:NoteSplashConfig = {
-			anim: configFile[0],
-			minFps: Std.parseInt(framerates[0]),
-			maxFps: Std.parseInt(framerates[1]),
+			anim: anim,
+			minFps: minFps,
+			maxFps: maxFps,
 			offsets: offs
 		};
 		configs.set(skin, config);
