@@ -691,7 +691,7 @@ class GUITransformManager
 				});
 			}
 		}
-		missing.sort(function(a:Dynamic, b:Dynamic):Int return a.index - b.index);
+		missing.sort(function(a:Dynamic, b:Dynamic):Int return Std.int(a.index) - Std.int(b.index));
 		for(item in missing)
 		{
 			var path:String = Std.string(item.path);
