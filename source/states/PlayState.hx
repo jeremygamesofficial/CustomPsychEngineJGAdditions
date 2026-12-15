@@ -851,6 +851,7 @@ class PlayState extends MusicBeatState
 			video.onEndReached.add(function()
 			{
 				video.dispose();
+				if(FlxG.state != this) return;
 				startAndEnd();
 				return;
 			}, true);
@@ -859,6 +860,7 @@ class PlayState extends MusicBeatState
 			video.playVideo(filepath);
 			video.finishCallback = function()
 			{
+				if(FlxG.state != this) return;
 				startAndEnd();
 				return;
 			}
@@ -1749,8 +1751,16 @@ class PlayState extends MusicBeatState
 					if(startedCountdown)
 					{
 						var fakeCrochet:Float = (60 / SONG.bpm) * 1000;
-						notes.forEachAlive(function(daNote:Note)
+						var noteIndex:Int = 0;
+						while(noteIndex < notes.length)
 						{
+							var daNote:Note = notes.members[noteIndex];
+							if(daNote == null)
+							{
+								noteIndex++;
+								continue;
+							}
+
 							var strumGroup:FlxTypedGroup<StrumNote> = playerStrums;
 							if(!daNote.mustPress) strumGroup = opponentStrums;
 
@@ -1776,7 +1786,8 @@ class PlayState extends MusicBeatState
 								daNote.active = daNote.visible = false;
 								invalidateNote(daNote);
 							}
-						});
+							if(daNote.exists) noteIndex++;
+						}
 					}
 					else
 					{

@@ -40,7 +40,11 @@ class HScript extends SScript
 			@:privateAccess
 			if(hs.parsingException != null)
 			{
-				PlayState.instance.addTextToDebug('ERROR ON LOADING (${hs.origin}): ${hs.parsingException.message}', FlxColor.RED);
+				var errorMessage:String = 'ERROR ON LOADING (${hs.origin}): ${hs.parsingException.message}';
+				if(PlayState.instance != null)
+					PlayState.instance.addTextToDebug(errorMessage, FlxColor.RED);
+				else
+					trace(errorMessage);
 			}
 		}
 	}
@@ -321,34 +325,73 @@ class HScript extends SScript
 			#if LUA_ALLOWED
 			FunkinLua.luaTrace(origin + ' - No HScript function named: $funcToRun', false, false, FlxColor.RED);
 			#else
-			PlayState.instance.addTextToDebug(origin + ' - No HScript function named: $funcToRun', FlxColor.RED);
+			reportExecutionError(funcToRun, 'No HScript function with this name');
 			#end
 			return null;
 		}
 
-		final callValue = call(funcToRun, funcArgs);
-		if (!callValue.succeeded)
+		try
 		{
-			final e = callValue.exceptions[0];
-			if (e != null) {
-				var msg:String = e.toString();
-				#if LUA_ALLOWED
-				if(parentLua != null)
-				{
-					FunkinLua.luaTrace('$origin: ${parentLua.lastCalledFunction} - $msg', false, false, FlxColor.RED);
-					return null;
-				}
-				#end
-				PlayState.instance.addTextToDebug('$origin - $msg', FlxColor.RED);
+			final callValue = call(funcToRun, funcArgs);
+			if (callValue == null)
+			{
+				reportExecutionError(funcToRun, 'HScript call returned no result');
+				return null;
 			}
+			if (!callValue.succeeded)
+			{
+				final e = callValue.exceptions.length > 0 ? callValue.exceptions[0] : null;
+				if (e != null)
+				{
+					var msg:String = e.toString();
+					#if LUA_ALLOWED
+					if(parentLua != null)
+					{
+						FunkinLua.luaTrace('$origin: ${parentLua.lastCalledFunction} - $msg', false, false, FlxColor.RED);
+						return null;
+					}
+					#end
+					reportExecutionError(funcToRun, msg);
+				}
+				else
+					reportExecutionError(funcToRun, 'HScript call failed without an exception');
+				return null;
+			}
+			return callValue;
+		}
+		catch (error:Dynamic)
+		{
+			reportExecutionError(funcToRun, Std.string(error));
 			return null;
 		}
-		return callValue;
+	}
+
+	private function reportExecutionError(functionName:String, message:String):Void
+	{
+		#if LUA_ALLOWED
+		if(parentLua != null)
+		{
+			FunkinLua.luaTrace('$origin: ${parentLua.lastCalledFunction} - $message', false, false, FlxColor.RED);
+			return;
+		}
+		#end
+		if(PlayState.instance != null)
+			PlayState.instance.addTextToDebug('$origin - $functionName: $message', FlxColor.RED);
+		else
+			trace('$origin - $functionName: $message');
 	}
 
 	public function executeFunction(funcToRun:String = null, funcArgs:Array<Dynamic>):TeaCall {
 		if (funcToRun == null) return null;
-		return call(funcToRun, funcArgs);
+		try
+		{
+			return call(funcToRun, funcArgs);
+		}
+		catch (error:Dynamic)
+		{
+			reportExecutionError(funcToRun, Std.string(error));
+			return null;
+		}
 	}
 
 	#if LUA_ALLOWED
@@ -359,9 +402,9 @@ class HScript extends SScript
 			final retVal:TeaCall = funk.hscript.executeCode(funcToRun, funcArgs);
 			if (retVal != null) {
 				if(retVal.succeeded)
-					return (retVal.returnValue == null || LuaUtils.isOfTypes(retVal.returnValue, [Bool, Int, Float, String, Array])) ? retVal.returnValue : null;
+					return LuaUtils.isLuaSupported(retVal.returnValue) ? retVal.returnValue : null;
 
-				final e = retVal.exceptions[0];
+				final e = retVal.exceptions.length > 0 ? retVal.exceptions[0] : null;
 				final calledFunc:String = if(funk.hscript.origin == funk.lastCalledFunction) funcToRun else funk.lastCalledFunction;
 				if (e != null)
 					FunkinLua.luaTrace(funk.hscript.origin + ":" + calledFunc + " - " + e, false, false, FlxColor.RED);
@@ -380,11 +423,14 @@ class HScript extends SScript
 		funk.addLocalCallback("runHaxeFunction", function(funcToRun:String, ?funcArgs:Array<Dynamic> = null) {
 			#if SScript
 			var callValue = funk.hscript.executeFunction(funcToRun, funcArgs);
+			if (callValue == null) return null;
 			if (!callValue.succeeded)
 			{
-				var e = callValue.exceptions[0];
+				var e = callValue.exceptions.length > 0 ? callValue.exceptions[0] : null;
 				if (e != null)
 					FunkinLua.luaTrace('ERROR (${funk.hscript.origin}: ${callValue.calledFunction}) - ' + e.message.substr(0, e.message.indexOf('\n')), false, false, FlxColor.RED);
+				else
+					FunkinLua.luaTrace('ERROR (${funk.hscript.origin}: ${funcToRun}) - HScript call failed without an exception', false, false, FlxColor.RED);
 				return null;
 			}
 			else
