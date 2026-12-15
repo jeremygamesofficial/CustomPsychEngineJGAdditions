@@ -5,6 +5,7 @@ import objects.StrumNote;
 import objects.NoteSplash;
 import flixel.addons.ui.FlxInputText;
 import flixel.addons.ui.FlxUINumericStepper;
+import flixel.ui.FlxButton;
 
 class NoteSplashDebugState extends MusicBeatState
 {
