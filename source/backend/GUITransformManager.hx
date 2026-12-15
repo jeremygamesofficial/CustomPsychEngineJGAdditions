@@ -228,7 +228,7 @@ class GUITransformManager
 		Reflect.setField(sprite, 'name', name);
 		setStableName(state, sprite, path);
 		state.add(sprite);
-		var created:Dynamic = {type: kind, name: name, value: value};
+		var created:Dynamic = {type: kind, name: name, value: value, index: state.members.indexOf(sprite)};
 		Reflect.setField(data, path, {
 			x: x,
 			y: y,
@@ -283,7 +283,29 @@ class GUITransformManager
 
 	public static function capture(state:FlxGroup):String
 	{
-		return haxe.Json.stringify(loadScreen(state));
+		var data:Dynamic = loadScreen(state);
+		var targets:Map<String, FlxSprite> = targetsByContainer.get(state);
+		if(targets != null && state.members != null)
+		{
+			var snapshot:Dynamic = null;
+			for(path in Reflect.fields(data))
+			{
+				var layout:Dynamic = Reflect.field(data, path);
+				var created:Dynamic = layout == null ? null : Reflect.field(layout, 'created');
+				var sprite:FlxSprite = targets.get(path);
+				if(created != null && sprite != null)
+				{
+					var index:Int = state.members.indexOf(sprite);
+					if(index >= 0)
+					{
+						if(snapshot == null) snapshot = cloneLayoutData(data);
+						Reflect.setField(Reflect.field(Reflect.field(snapshot, path), 'created'), 'index', index);
+					}
+				}
+			}
+			if(snapshot != null) data = snapshot;
+		}
+		return haxe.Json.stringify(data);
 	}
 
 	public static function restore(state:FlxGroup, snapshot:String):Void
@@ -629,43 +651,67 @@ class GUITransformManager
 	public static function apply(state:FlxGroup):Void
 	{
 		if(state == null) return;
+		var data:Dynamic = loadScreen(state);
+		var preview:Dynamic = previewBoundsByContainer.get(state);
 		var applied:ObjectMap<FlxSprite, AppliedGUITransform> = appliedByContainer.get(state);
+		if(preview == null && Reflect.fields(data).length == 0
+			&& (applied == null || !applied.iterator().hasNext()))
+			return;
 		if(applied == null)
 		{
 			applied = new ObjectMap<FlxSprite, AppliedGUITransform>();
 			appliedByContainer.set(state, applied);
 		}
 
-		var data:Dynamic = loadScreen(state);
 		var targets:Map<String, FlxSprite> = targetsByContainer.get(state);
 		if(targets == null)
 		{
 			collect(state);
 			targets = targetsByContainer.get(state);
 		}
-		var preview:Dynamic = previewBoundsByContainer.get(state);
 		var previewScale:Float = preview == null ? 1 : readNumber(preview, 'scale', 1);
 		var previewX:Float = preview == null ? 0 : readNumber(preview, 'x', 0);
 		var previewY:Float = preview == null ? 0 : readNumber(preview, 'y', 0);
 
-		// Recreate custom objects removed by undo / redo before applying their transforms.
+		// Recreate missing custom objects in their original order so multiple
+		// deletions restore the same stacking as the captured state.
+		var missing:Array<Dynamic> = [];
 		for(path in Reflect.fields(data))
 		{
 			var layout:Dynamic = Reflect.field(data, path);
 			if(targets.get(path) == null && layout != null && Reflect.field(layout, 'created') != null)
 			{
 				var created:Dynamic = Reflect.field(layout, 'created');
-				var sprite:FlxSprite = createVisualElement(Std.string(created.type), Std.string(created.value));
-				// Undo / redo recreates the sprite from serialized metadata. Restore the
-				// original user-facing name too, otherwise recreated layers all become
-				// generic "New Image / Sprite" rows in the hierarchy.
-				var createdName:Dynamic = Reflect.field(created, 'name');
-				if(createdName != null && StringTools.trim(Std.string(createdName)).length > 0)
-					Reflect.setField(sprite, 'name', Std.string(createdName));
-				setStableName(state, sprite, path);
-				state.add(sprite);
-				targets.set(path, sprite);
+				var savedIndex:Dynamic = Reflect.field(created, 'index');
+				missing.push({
+					path: path,
+					created: created,
+					index: savedIndex == null ? state.members.length : Std.int(readNumber(created, 'index', state.members.length)),
+					hasIndex: savedIndex != null
+				});
 			}
+		}
+		missing.sort(function(a:Dynamic, b:Dynamic):Int return Std.int(a.index) - Std.int(b.index));
+		for(item in missing)
+		{
+			var path:String = Std.string(item.path);
+			var created:Dynamic = item.created;
+			var sprite:FlxSprite = createVisualElement(Std.string(created.type), Std.string(created.value));
+			// Undo / redo recreates the sprite from serialized metadata. Restore the
+			// original user-facing name too, otherwise recreated layers all become
+			// generic "New Image / Sprite" rows in the hierarchy.
+			var createdName:Dynamic = Reflect.field(created, 'name');
+			if(createdName != null && StringTools.trim(Std.string(createdName)).length > 0)
+				Reflect.setField(sprite, 'name', Std.string(createdName));
+			setStableName(state, sprite, path);
+			if(item.hasIndex)
+			{
+				var index:Int = Std.int(Math.max(0, Math.min(state.members.length, item.index)));
+				state.insert(index, sprite);
+			}
+			else
+				state.add(sprite);
+			targets.set(path, sprite);
 		}
 
 		// In preview mode every drawable object is mapped into the canvas, even when

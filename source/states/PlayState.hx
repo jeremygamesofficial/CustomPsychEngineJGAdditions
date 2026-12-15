@@ -341,6 +341,7 @@ class PlayState extends MusicBeatState
 		if(stageData == null) { //Stage couldn't be found, create a dummy stage for preventing a crash
 			stageData = StageData.dummy();
 		}
+		var hideGirlfriend:Bool = stageData.hide_girlfriend == true;
 
 		defaultCamZoom = stageData.defaultZoom;
 
@@ -348,7 +349,7 @@ class PlayState extends MusicBeatState
 		if (stageData.stageUI != null && stageData.stageUI.trim().length > 0)
 			stageUI = stageData.stageUI;
 		else {
-			if (stageData.isPixelStage)
+			if (stageData.isPixelStage == true)
 				stageUI = "pixel";
 		}
 
@@ -431,7 +432,7 @@ class PlayState extends MusicBeatState
 		startHScriptsNamed('stages/' + curStage + '.hx');
 		#end
 
-		if (!stageData.hide_girlfriend)
+		if (!hideGirlfriend)
 		{
 			if(SONG.gfVersion == null || SONG.gfVersion.length < 1) SONG.gfVersion = 'gf'; //Fix for the Chart Editor
 			gf = new Character(0, 0, SONG.gfVersion);
@@ -450,6 +451,23 @@ class PlayState extends MusicBeatState
 		startCharacterPos(boyfriend);
 		boyfriendGroup.add(boyfriend);
 		startCharacterScripts(boyfriend.curCharacter);
+
+		if(stageData.objects != null && stageData.objects.length > 0)
+		{
+			remove(gfGroup, true);
+			remove(dadGroup, true);
+			remove(boyfriendGroup, true);
+
+			var stageObjects:Map<String, FlxSprite> = StageData.addObjectsToState(
+				stageData.objects, !hideGirlfriend ? gfGroup : null, dadGroup, boyfriendGroup, this);
+			if(!stageObjects.exists('gf')) add(gfGroup);
+			if(!stageObjects.exists('dad')) add(dadGroup);
+			if(!stageObjects.exists('boyfriend')) add(boyfriendGroup);
+
+			for (name => sprite in stageObjects)
+				if(!StageData.reservedNames.contains(name))
+					variables.set(name, sprite);
+		}
 
 		var camPos:FlxPoint = FlxPoint.get(girlfriendCameraOffset[0], girlfriendCameraOffset[1]);
 		if(gf != null)
@@ -851,6 +869,7 @@ class PlayState extends MusicBeatState
 			video.onEndReached.add(function()
 			{
 				video.dispose();
+				if(FlxG.state != this) return;
 				startAndEnd();
 				return;
 			}, true);
@@ -859,6 +878,7 @@ class PlayState extends MusicBeatState
 			video.playVideo(filepath);
 			video.finishCallback = function()
 			{
+				if(FlxG.state != this) return;
 				startAndEnd();
 				return;
 			}
@@ -1749,8 +1769,16 @@ class PlayState extends MusicBeatState
 					if(startedCountdown)
 					{
 						var fakeCrochet:Float = (60 / SONG.bpm) * 1000;
-						notes.forEachAlive(function(daNote:Note)
+						var noteIndex:Int = 0;
+						while(noteIndex < notes.length)
 						{
+							var daNote:Note = notes.members[noteIndex];
+							if(daNote == null)
+							{
+								noteIndex++;
+								continue;
+							}
+
 							var strumGroup:FlxTypedGroup<StrumNote> = playerStrums;
 							if(!daNote.mustPress) strumGroup = opponentStrums;
 
@@ -1776,7 +1804,8 @@ class PlayState extends MusicBeatState
 								daNote.active = daNote.visible = false;
 								invalidateNote(daNote);
 							}
-						});
+							if(daNote.exists) noteIndex++;
+						}
 					}
 					else
 					{

@@ -5,6 +5,7 @@ import objects.StrumNote;
 import objects.NoteSplash;
 import flixel.addons.ui.FlxInputText;
 import flixel.addons.ui.FlxUINumericStepper;
+import flixel.ui.FlxButton;
 
 class NoteSplashDebugState extends MusicBeatState
 {
@@ -21,6 +22,7 @@ class NoteSplashDebugState extends MusicBeatState
 	var nameInputText:FlxInputText;
 	var stepperMinFps:FlxUINumericStepper;
 	var stepperMaxFps:FlxUINumericStepper;
+	var saveButton:FlxButton;
 
 	var offsetsText:FlxText;
 	var curFrameText:FlxText;
@@ -134,6 +136,12 @@ class NoteSplashDebugState extends MusicBeatState
 		stepperMaxFps.name = 'max_fps';
 		add(stepperMaxFps);
 
+		saveButton = new FlxButton(txtx + 160, txty - 30, 'Save Config', function()
+		{
+			saveFile();
+		});
+		add(saveButton);
+
 		//
 		offsetsText = new FlxText(300, 150, 680, '', 16);
 		offsetsText.setFormat(Paths.font("vcr.ttf"), 16, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
@@ -152,7 +160,7 @@ class NoteSplashDebugState extends MusicBeatState
 
 		var text:FlxText = new FlxText(0, 520, FlxG.width,
 			"Press SPACE to Reset animation\n
-			Press ENTER twice to save to the loaded Note Splash PNG's folder\n
+			Press ENTER twice or click Save Config to save beside the PNG\n
 			A/D change selected note - Arrow Keys to change offset (Hold shift for 10x)\n
 			Ctrl + C/V - Copy & Paste", 16);
 		text.setFormat(Paths.font("vcr.ttf"), 16, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
@@ -322,6 +330,15 @@ class NoteSplashDebugState extends MusicBeatState
 		NoteSplash.configs.clear();
 		config = NoteSplash.precacheConfig(texturePath);
 		if(config == null) config = NoteSplash.precacheConfig(NoteSplash.defaultNoteSplash);
+		if(config == null)
+		{
+			config = {
+				anim: 'note splash',
+				minFps: 22,
+				maxFps: 26,
+				offsets: [[0, 0]]
+			};
+		}
 		nameInputText.text = config.anim;
 		stepperMinFps.value = config.minFps;
 		stepperMaxFps.value = config.maxFps;
@@ -333,6 +350,14 @@ class NoteSplashDebugState extends MusicBeatState
 	function saveFile()
 	{
 		#if sys
+		if(maxAnims < 1)
+		{
+			savedText.text = 'Cannot save: no splash animations were found.';
+			savedText.visible = true;
+			visibleTime = 3;
+			return;
+		}
+
 		var maxLen:Int = maxAnims * Note.colArray.length;
 		var curLen:Int = config.offsets.length;
 		while(curLen > maxLen)
@@ -347,8 +372,10 @@ class NoteSplashDebugState extends MusicBeatState
 
 		var pathSplit:Array<String> = (Paths.getPath('images/$texturePath.png', IMAGE, true).split('.png')[0] + '.txt').split(':');
 		var path:String = pathSplit[pathSplit.length-1].trim();
-		savedText.text = 'Saved to: $path';
 		File.saveContent(path, strToSave);
+		savedText.text = 'Saved to: $path';
+		savedText.visible = true;
+		visibleTime = 3;
 
 		//trace(strToSave);
 		#else
@@ -456,12 +483,22 @@ class NoteSplashDebugState extends MusicBeatState
 	{
 		if(sel < 0) sel = curSelected;
 		var animID:Int = sel + ((curAnim - 1) * Note.colArray.length);
-		if(config.offsets[animID] == null)
+		if(config.offsets == null) config.offsets = [];
+		if(config.offsets.length < 1) config.offsets.push([0, 0]);
+		while(config.offsets.length <= animID)
 		{
-			while(config.offsets[animID] == null)
-				config.offsets.push(config.offsets[FlxMath.wrap(animID, 0, config.offsets.length-1)].copy());
+			var source:Array<Float> = config.offsets[FlxMath.wrap(animID, 0, config.offsets.length-1)];
+			config.offsets.push(source != null && source.length >= 2 ? source.copy() : [0, 0]);
 		}
-		return config.offsets[FlxMath.wrap(animID, 0, config.offsets.length-1)];
+		var offsets:Array<Float> = config.offsets[animID];
+		if(offsets == null || offsets.length < 2)
+		{
+			offsets = [0, 0];
+			config.offsets[animID] = offsets;
+		}
+		if(Math.isNaN(offsets[0])) offsets[0] = 0;
+		if(Math.isNaN(offsets[1])) offsets[1] = 0;
+		return offsets;
 	}
 
 	function addAnimAndCheck(spr:FlxSprite, name:String, anim:String, ?framerate:Int = 24, ?loop:Bool = false)

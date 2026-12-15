@@ -19,6 +19,8 @@ import objects.HealthIcon;
  */
 class GUIEditorSubState extends MusicBeatSubstate
 {
+	static inline var DRAG_SNAP_SIZE:Int = 8;
+
 	static inline var LEFT_WIDTH:Int = 254;
 	static inline var RIGHT_WIDTH:Int = 330;
 	static inline var PANEL_TOP:Int = 76;
@@ -43,6 +45,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 	var changed:Bool = false;
 	var dragHasChanged:Bool = false;
 	var dragging:Bool = false;
+	var snapDragToGrid:Bool = false;
 	var dragStartX:Float = 0;
 	var dragStartY:Float = 0;
 	var dragCamera:FlxCamera;
@@ -84,7 +87,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 
 		// Selection bounds sit above the live game objects, while the editor chrome
 		// stays in clearly separated, opaque panels around the editable canvas.
-		highlight = new FlxSprite().makeGraphic(1, 1, 0x333DBBFF);
+		highlight = new FlxSprite().makeGraphic(1, 1, 0x1A9B55FF);
 		highlight.scrollFactor.set();
 		highlight.visible = false;
 		add(highlight);
@@ -218,7 +221,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 		addText(innerX, 542, innerW, 'Use ANIMATE to preview Health Icon normal / losing states or restart a sprite atlas animation.', 11, 0xFFBDB0C9, 'left');
 
 		addText(16, FlxG.height - 62, FlxG.width - 32,
-			'DRAG  Move object     ALT + CLICK  Select through overlapping objects     ARROWS  Nudge     Q / E  Scale     R  Rotate     Z / X  Opacity     CTRL + Z / Y  Undo / Redo     CTRL + S  Save',
+			'DRAG  Move object     G  Toggle 8px drag snap     ALT + CLICK  Select overlapping objects     ARROWS  Nudge     Q / E  Scale     R  Rotate     Z / X  Opacity     CTRL + Z / Y  Undo / Redo     CTRL + S  Save',
 			12, 0xFFD9CDE4, 'left');
 		statusText = addText(16, FlxG.height - 34, FlxG.width - 32, 'READY  /  Select an object in the live game view.', 13, 0xFFFFD66E, 'left');
 
@@ -255,6 +258,12 @@ class GUIEditorSubState extends MusicBeatSubstate
 		{
 			closeEditor();
 			return;
+		}
+
+		if(!FlxG.keys.pressed.CONTROL && FlxG.keys.justPressed.G)
+		{
+			snapDragToGrid = !snapDragToGrid;
+			statusText.text = snapDragToGrid ? 'DRAG SNAP ON  /  8px grid. Press G to turn it off.' : 'DRAG SNAP OFF.';
 		}
 
 		if(FlxG.keys.pressed.CONTROL && FlxG.keys.justPressed.Z)
@@ -609,7 +618,10 @@ class GUIEditorSubState extends MusicBeatSubstate
 		var fillW:Int = boundsW;
 		var fillH:Int = boundsH;
 		if(Std.int(highlight.width) != fillW || Std.int(highlight.height) != fillH)
-			highlight.makeGraphic(fillW, fillH, 0x1A9B55FF);
+		{
+			highlight.setGraphicSize(fillW, fillH);
+			highlight.updateHitbox();
+		}
 		highlight.setPosition(boundsX, boundsY);
 		highlight.cameras = spriteCamera == null ? null : [spriteCamera];
 		highlight.scrollFactor.set(sprite.scrollFactor.x, sprite.scrollFactor.y);
@@ -625,7 +637,10 @@ class GUIEditorSubState extends MusicBeatSubstate
 			var edge:FlxSprite = highlightEdges[i];
 			var data:Dynamic = edgeData[i];
 			if(Std.int(edge.width) != data.w || Std.int(edge.height) != data.h)
-				edge.makeGraphic(data.w, data.h, 0xFFFF4BD8);
+			{
+				edge.setGraphicSize(data.w, data.h);
+				edge.updateHitbox();
+			}
 			edge.setPosition(data.x, data.y);
 			edge.cameras = spriteCamera == null ? null : [spriteCamera];
 			edge.scrollFactor.set(sprite.scrollFactor.x, sprite.scrollFactor.y);
@@ -823,6 +838,11 @@ class GUIEditorSubState extends MusicBeatSubstate
 		var previewScale:Float = GUITransformManager.getPreviewScale(targetState);
 		var dx:Float = worldDX / previewScale;
 		var dy:Float = worldDY / previewScale;
+		if(snapDragToGrid && mode == 'Move')
+		{
+			dx = Math.round((dragLayoutX + dx) / DRAG_SNAP_SIZE) * DRAG_SNAP_SIZE - dragLayoutX;
+			dy = Math.round((dragLayoutY + dy) / DRAG_SNAP_SIZE) * DRAG_SNAP_SIZE - dragLayoutY;
+		}
 		if(!dragHasChanged && (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5))
 		{
 			beginEdit();
@@ -840,7 +860,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 			case 'Rotate':
 				layout.rotation = dragStartRotation + screenDX;
 		}
-		applyLayout();
+		applyLayout(false);
 	}
 
 	function beginEdit():Void
@@ -876,7 +896,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 		ensureSelectedLayerVisible();
 	}
 
-	function applyLayout():Bool
+	function applyLayout(checkDirty:Bool = true):Bool
 	{
 		if(layout == null || selected < 0 || selected >= targets.length)
 			return false;
@@ -885,7 +905,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 		{
 			GUITransformManager.setLayout(targetState, selectedPath, layout);
 			GUITransformManager.apply(targetState);
-			updateDirtyState();
+			if(checkDirty) updateDirtyState();
 			refreshSelection(false);
 			statusText.text = changed ? 'Unsaved changes — ' + shortLabel(targets[selected].label) : 'Changes match the last saved layout.';
 			return true;

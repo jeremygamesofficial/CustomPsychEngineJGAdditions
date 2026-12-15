@@ -41,43 +41,57 @@ class HealthIcon extends FlxSprite
 				var animationPrefixes:Array<String> = [];
 				if(atlasXML != null)
 				{
-					var atlas:Xml = Xml.parse(atlasXML).firstElement();
-					for(frame in atlas.elementsNamed('SubTexture'))
+					try
 					{
-						var frameName:String = frame.get('name');
-						if(frameName == null) continue;
+						var atlas:Xml = Xml.parse(atlasXML).firstElement();
+						for(frame in atlas.elementsNamed('SubTexture'))
+						{
+							var frameName:String = frame.get('name');
+							if(frameName == null) continue;
 
-						var prefix:String = ~/\d+$/.replace(frameName, '');
-						while(StringTools.endsWith(prefix, '_') || StringTools.endsWith(prefix, '-'))
-							prefix = prefix.substr(0, prefix.length - 1);
-						if(prefix.length > 0 && !animationPrefixes.contains(prefix))
-							animationPrefixes.push(prefix);
+							var prefix:String = ~/\d+$/.replace(frameName, '');
+							while(StringTools.endsWith(prefix, '_') || StringTools.endsWith(prefix, '-'))
+								prefix = prefix.substr(0, prefix.length - 1);
+							if(prefix.length > 0 && !animationPrefixes.contains(prefix))
+								animationPrefixes.push(prefix);
+						}
+					}
+					catch(error:Dynamic)
+					{
+						trace('Could not parse icon atlas XML for "$char": ' + Std.string(error));
 					}
 				}
 
 				if(animationPrefixes.length > 0)
 				{
-					frames = Paths.getSparrowAtlas(name, null, allowGPU);
-					var normalPrefix:String = animationPrefixes.contains('normal') ? 'normal'
-						: (animationPrefixes.contains('idle') ? 'idle' : animationPrefixes[0]);
-					var losingPrefix:String = animationPrefixes.contains('losing') ? 'losing'
-						: (animationPrefixes.contains('lose') ? 'lose' : normalPrefix);
-					if(losingPrefix == normalPrefix && animationPrefixes.length > 1)
+					try
 					{
-						for(prefix in animationPrefixes)
+						frames = Paths.getSparrowAtlas(name, null, allowGPU);
+						var normalPrefix:String = animationPrefixes.contains('normal') ? 'normal'
+							: (animationPrefixes.contains('idle') ? 'idle' : animationPrefixes[0]);
+						var losingPrefix:String = animationPrefixes.contains('losing') ? 'losing'
+							: (animationPrefixes.contains('lose') ? 'lose' : normalPrefix);
+						if(losingPrefix == normalPrefix && animationPrefixes.length > 1)
 						{
-							if(prefix != normalPrefix)
+							for(prefix in animationPrefixes)
 							{
-								losingPrefix = prefix;
-								break;
+								if(prefix != normalPrefix)
+								{
+									losingPrefix = prefix;
+									break;
+								}
 							}
 						}
-					}
 
-					animation.addByPrefix(normalIconAnimation, normalPrefix, 24, true, isPlayer);
-					animation.addByPrefix(losingIconAnimation, losingPrefix, 24, true, isPlayer);
-					hasAtlasIcon = true;
-					animation.play(normalIconAnimation);
+						animation.addByPrefix(normalIconAnimation, normalPrefix, 24, true, isPlayer);
+						animation.addByPrefix(losingIconAnimation, losingPrefix, 24, true, isPlayer);
+						hasAtlasIcon = true;
+						animation.play(normalIconAnimation);
+					}
+					catch(error:Dynamic)
+					{
+						trace('Could not load icon atlas for "$char"; using the legacy icon image: ' + Std.string(error));
+					}
 				}
 			}
 

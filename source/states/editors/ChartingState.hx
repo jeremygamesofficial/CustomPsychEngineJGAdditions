@@ -676,7 +676,7 @@ class ChartingState extends MusicBeatState
 			for (i in 0..._song.notes[curSec].sectionNotes.length)
 			{
 				var note:Array<Dynamic> = _song.notes[curSec].sectionNotes[i];
-				notesCopied.push(note);
+				notesCopied.push(note.copy());
 			}
 
 			var startThing:Float = sectionStartTime();
@@ -719,7 +719,7 @@ class ChartingState extends MusicBeatState
 						for (i in 0...note[2].length)
 						{
 							var eventToPush:Array<Dynamic> = note[2][i];
-							copiedEventArray.push([eventToPush[0], eventToPush[1], eventToPush[2]]);
+							copiedEventArray.push(eventToPush.copy());
 						}
 						_song.events.push([newStrumTime, copiedEventArray]);
 					}
@@ -728,11 +728,8 @@ class ChartingState extends MusicBeatState
 				{
 					if(check_notesSec.checked)
 					{
-						if(note[4] != null)
-							copiedNote = [newStrumTime, note[1], note[2], note[3], note[4]];
-						else
-							copiedNote = [newStrumTime, note[1], note[2], note[3]];
-
+						copiedNote = note.copy();
+						copiedNote[0] = newStrumTime;
 						_song.notes[curSec].sectionNotes.push(copiedNote);
 					}
 				}
@@ -790,12 +787,20 @@ class ChartingState extends MusicBeatState
 			if(value == 0) return;
 
 			var daSec = FlxMath.maxInt(curSec, value);
+			var sourceSection:Int = daSec - value;
+			if(daSec < 0 || daSec >= _song.notes.length || sourceSection < 0 || sourceSection >= _song.notes.length
+				|| _song.notes[daSec] == null || _song.notes[sourceSection] == null)
+			{
+				FlxG.log.warn('Cannot copy section: source or destination is outside the chart.');
+				return;
+			}
 
-			for (note in _song.notes[daSec - value].sectionNotes)
+			for (note in _song.notes[sourceSection].sectionNotes)
 			{
 				var strum = note[0] + Conductor.stepCrochet * (getSectionBeats(daSec) * 4 * value);
 
-				var copiedNote:Array<Dynamic> = [strum, note[1], note[2], note[3]];
+				var copiedNote:Array<Dynamic> = note.copy();
+				copiedNote[0] = strum;
 				_song.notes[daSec].sectionNotes.push(copiedNote);
 			}
 
@@ -811,7 +816,7 @@ class ChartingState extends MusicBeatState
 					for (i in 0...event[1].length)
 					{
 						var eventToPush:Array<Dynamic> = event[1][i];
-						copiedEventArray.push([eventToPush[0], eventToPush[1], eventToPush[2]]);
+						copiedEventArray.push(eventToPush.copy());
 					}
 					_song.events.push([strumTime, copiedEventArray]);
 				}
@@ -836,7 +841,8 @@ class ChartingState extends MusicBeatState
 					boob += 4;
 				}
 
-				var copiedNote:Array<Dynamic> = [note[0], boob, note[2], note[3]];
+				var copiedNote:Array<Dynamic> = note.copy();
+				copiedNote[1] = boob;
 				duetNotes.push(copiedNote);
 			}
 
