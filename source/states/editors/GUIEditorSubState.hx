@@ -19,6 +19,8 @@ import objects.HealthIcon;
  */
 class GUIEditorSubState extends MusicBeatSubstate
 {
+	static inline var DRAG_SNAP_SIZE:Int = 8;
+
 	static inline var LEFT_WIDTH:Int = 254;
 	static inline var RIGHT_WIDTH:Int = 330;
 	static inline var PANEL_TOP:Int = 76;
@@ -43,6 +45,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 	var changed:Bool = false;
 	var dragHasChanged:Bool = false;
 	var dragging:Bool = false;
+	var snapDragToGrid:Bool = false;
 	var dragStartX:Float = 0;
 	var dragStartY:Float = 0;
 	var dragCamera:FlxCamera;
@@ -218,7 +221,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 		addText(innerX, 542, innerW, 'Use ANIMATE to preview Health Icon normal / losing states or restart a sprite atlas animation.', 11, 0xFFBDB0C9, 'left');
 
 		addText(16, FlxG.height - 62, FlxG.width - 32,
-			'DRAG  Move object     ALT + CLICK  Select through overlapping objects     ARROWS  Nudge     Q / E  Scale     R  Rotate     Z / X  Opacity     CTRL + Z / Y  Undo / Redo     CTRL + S  Save',
+			'DRAG  Move object     G  Toggle 8px drag snap     ALT + CLICK  Select overlapping objects     ARROWS  Nudge     Q / E  Scale     R  Rotate     Z / X  Opacity     CTRL + Z / Y  Undo / Redo     CTRL + S  Save',
 			12, 0xFFD9CDE4, 'left');
 		statusText = addText(16, FlxG.height - 34, FlxG.width - 32, 'READY  /  Select an object in the live game view.', 13, 0xFFFFD66E, 'left');
 
@@ -255,6 +258,12 @@ class GUIEditorSubState extends MusicBeatSubstate
 		{
 			closeEditor();
 			return;
+		}
+
+		if(!FlxG.keys.pressed.CONTROL && FlxG.keys.justPressed.G)
+		{
+			snapDragToGrid = !snapDragToGrid;
+			statusText.text = snapDragToGrid ? 'DRAG SNAP ON  /  8px grid. Press G to turn it off.' : 'DRAG SNAP OFF.';
 		}
 
 		if(FlxG.keys.pressed.CONTROL && FlxG.keys.justPressed.Z)
@@ -829,6 +838,11 @@ class GUIEditorSubState extends MusicBeatSubstate
 		var previewScale:Float = GUITransformManager.getPreviewScale(targetState);
 		var dx:Float = worldDX / previewScale;
 		var dy:Float = worldDY / previewScale;
+		if(snapDragToGrid && mode == 'Move')
+		{
+			dx = Math.round((dragLayoutX + dx) / DRAG_SNAP_SIZE) * DRAG_SNAP_SIZE - dragLayoutX;
+			dy = Math.round((dragLayoutY + dy) / DRAG_SNAP_SIZE) * DRAG_SNAP_SIZE - dragLayoutY;
+		}
 		if(!dragHasChanged && (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5))
 		{
 			beginEdit();
