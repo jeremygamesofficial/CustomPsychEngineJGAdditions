@@ -84,7 +84,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 
 		// Selection bounds sit above the live game objects, while the editor chrome
 		// stays in clearly separated, opaque panels around the editable canvas.
-		highlight = new FlxSprite().makeGraphic(1, 1, 0x333DBBFF);
+		highlight = new FlxSprite().makeGraphic(1, 1, 0x1A9B55FF);
 		highlight.scrollFactor.set();
 		highlight.visible = false;
 		add(highlight);
