@@ -1,0 +1,23 @@
+--- a/flixel/graphics/tile/FlxDrawQuadsItem.hx
++++ b/flixel/graphics/tile/FlxDrawQuadsItem.hx
+@@ -115,7 +115,11 @@
+ 		if (colored || hasColorOffsets)
+ 		{
+-			shader.colorMultiplier.value = colorMultipliers;
+-			shader.colorOffset.value = colorOffsets;
++			// Custom FlxShader subclasses may not expose the optional color
++			// transform attributes. A missing parameter must not crash rendering.
++			if (shader.colorMultiplier != null)
++				shader.colorMultiplier.value = colorMultipliers;
++			if (shader.colorOffset != null)
++				shader.colorOffset.value = colorOffsets;
+ 		}
+ 		setParameterValue(shader.hasTransform, true);
+ 		setParameterValue(shader.hasColorTransform, colored || hasColorOffsets);
+@@ -131,4 +135,6 @@
+ 	inline function setParameterValue(parameter:ShaderParameter<Bool>, value:Bool):Void
+ 	{
++		if (parameter == null)
++			return;
+ 		if (parameter.value == null)
+ 			parameter.value = [];

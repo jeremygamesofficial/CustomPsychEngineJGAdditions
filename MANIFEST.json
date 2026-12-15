@@ -1,0 +1,40 @@
+{
+  "base_archive_sha256": "4524c4ef1ea9cbb4a58cc8a4cf3b0c646169689f5c05a00024fc2c2962fbba6c",
+  "files": [
+    {
+      "path": "source/backend/GUITransformManager.hx",
+      "sha256": "6cbbf3666903139675152efab9f3bdffa909a5749da97e40cdc7fbcea209a1a4",
+      "bytes": 19632
+    },
+    {
+      "path": "source/backend/MusicBeatState.hx",
+      "sha256": "86638a2abfb8bd2addac8c7f35892447014eb61393665cfae10b67efae7616b4",
+      "bytes": 5937
+    },
+    {
+      "path": "source/backend/MusicBeatSubstate.hx",
+      "sha256": "aaa702ed4cfa8d3700215ad27d4cdad2d0220f74c1ce5e3837ea4001edbb9066",
+      "bytes": 3476
+    },
+    {
+      "path": "source/states/MainMenuState.hx",
+      "sha256": "f8b1df18e24b2f18cb80d10473fb96ab0ddfdb4670bb09526b291169076d604b",
+      "bytes": 8079
+    },
+    {
+      "path": "source/states/editors/GUIEditorSubState.hx",
+      "sha256": "a601009768709de869bd28d9b85db553ca936e1a1c3d09476cc547f7f21cf531",
+      "bytes": 24421
+    },
+    {
+      "path": "source/states/editors/GUIEditorState.hx",
+      "sha256": "5434c8c2cb528d5abd05999cdf795bbcc1bb4f6f6d3f726c399eb7a35b09589b",
+      "bytes": 7093
+    },
+    {
+      "path": "source/states/editors/MasterEditorMenu.hx",
+      "sha256": "a63b34c32dd50d010974c1a529eaa63813a4d34952b10000103e2fdb14d80df8",
+      "bytes": 4449
+    }
+  ]
+}

@@ -1,0 +1,1150 @@
+--- a/source/backend/GUITransformManager.hx
++++ b/source/backend/GUITransformManager.hx
+@@ -7,6 +7,7 @@
+ import flixel.text.FlxText.FlxTextBorderStyle;
+ import flixel.group.FlxGroup;
+ import flixel.util.FlxColor;
++import objects.HealthIcon;
+ import haxe.ds.ObjectMap;
+ 
+ #if (MODS_ALLOWED && sys)
+@@ -136,32 +137,48 @@
+ 	{
+ 		var data:Dynamic = loadScreen(state);
+ 		var value:Dynamic = Reflect.field(data, path);
+-		return value == null ? {x: 0.0, y: 0.0, scale: 1.0, alpha: 1.0, rotation: 0.0} : {
++		var uniformScale:Float = value == null ? 1 : readNumber(value, 'scale', 1);
++		return value == null ? {x: 0.0, y: 0.0, scale: 1.0, scaleX: 1.0, scaleY: 1.0, alpha: 1.0, rotation: 0.0} : {
+ 			x: readNumber(value, 'x', 0),
+ 			y: readNumber(value, 'y', 0),
+-			scale: readNumber(value, 'scale', 1),
++			scale: uniformScale,
++			scaleX: readNumber(value, 'scaleX', uniformScale),
++			scaleY: readNumber(value, 'scaleY', uniformScale),
+ 			alpha: readNumber(value, 'alpha', 1),
+ 			rotation: readNumber(value, 'rotation', 0),
+ 			visible: Reflect.field(value, 'visible'),
+ 			locked: Reflect.field(value, 'locked'),
+ 			created: Reflect.field(value, 'created'),
+-			text: Reflect.field(value, 'text')
++			text: Reflect.field(value, 'text'),
++			textSize: Reflect.field(value, 'textSize'),
++			textColor: Reflect.field(value, 'textColor'),
++			outlineColor: Reflect.field(value, 'outlineColor'),
++			outlineSize: Reflect.field(value, 'outlineSize'),
++			textAlignment: Reflect.field(value, 'textAlignment')
+ 		};
+ 	}
+ 
+ 	public static function setLayout(state:FlxGroup, path:String, layout:Dynamic):Void
+ 	{
+ 		var existing:Dynamic = Reflect.field(loadScreen(state), path);
++		var fallbackScale:Float = layout.scale == null ? (existing == null ? 1 : readNumber(existing, 'scale', 1)) : layout.scale;
+ 		Reflect.setField(loadScreen(state), path, {
+ 			x: layout.x,
+ 			y: layout.y,
+-			scale: layout.scale,
++			scale: fallbackScale,
++			scaleX: layout.scaleX == null ? (existing == null ? fallbackScale : readNumber(existing, 'scaleX', fallbackScale)) : layout.scaleX,
++			scaleY: layout.scaleY == null ? (existing == null ? fallbackScale : readNumber(existing, 'scaleY', fallbackScale)) : layout.scaleY,
+ 			alpha: layout.alpha,
+ 			rotation: layout.rotation == null ? 0 : layout.rotation,
+ 			visible: layout.visible == null && existing != null ? Reflect.field(existing, 'visible') : layout.visible,
+ 			locked: layout.locked == null && existing != null ? Reflect.field(existing, 'locked') : layout.locked,
+ 			created: layout.created == null && existing != null ? Reflect.field(existing, 'created') : layout.created,
+-			text: layout.text
++			text: layout.text == null && existing != null ? Reflect.field(existing, 'text') : layout.text,
++			textSize: layout.textSize == null && existing != null ? Reflect.field(existing, 'textSize') : layout.textSize,
++			textColor: layout.textColor == null && existing != null ? Reflect.field(existing, 'textColor') : layout.textColor,
++			outlineColor: layout.outlineColor == null && existing != null ? Reflect.field(existing, 'outlineColor') : layout.outlineColor,
++			outlineSize: layout.outlineSize == null && existing != null ? Reflect.field(existing, 'outlineSize') : layout.outlineSize,
++			textAlignment: layout.textAlignment == null && existing != null ? Reflect.field(existing, 'textAlignment') : layout.textAlignment
+ 		});
+ 	}
+ 
+@@ -184,6 +201,8 @@
+ 			x: x,
+ 			y: y,
+ 			scale: 1.0,
++			scaleX: 1.0,
++			scaleY: 1.0,
+ 			alpha: 1.0,
+ 			rotation: 0.0,
+ 			visible: true,
+@@ -257,6 +276,39 @@
+ 				return new FlxSprite().makeGraphic(240, 80, FlxColor.WHITE);
+ 			case 'image':
+ 				return new FlxSprite().loadGraphic(Paths.image(value));
++			case 'animated':
++				var animated:FlxSprite = new FlxSprite();
++				var xmlPath:String = 'images/' + value + '.xml';
++				if(Paths.fileExists(xmlPath, TEXT))
++				{
++					var xmlText:String = Paths.getTextFromFile(xmlPath);
++					var prefixes:Array<String> = [];
++					if(xmlText != null)
++					{
++						var root:Xml = Xml.parse(xmlText).firstElement();
++						for(frame in root.elementsNamed('SubTexture'))
++						{
++							var frameName:String = frame.get('name');
++							if(frameName == null) continue;
++							var prefix:String = ~/\d+$/.replace(frameName, '');
++							while(StringTools.endsWith(prefix, '_') || StringTools.endsWith(prefix, '-'))
++								prefix = prefix.substr(0, prefix.length - 1);
++							if(prefix.length > 0 && !prefixes.contains(prefix)) prefixes.push(prefix);
++						}
++					}
++					if(prefixes.length > 0)
++					{
++						animated.frames = Paths.getSparrowAtlas(value);
++						for(prefix in prefixes)
++							animated.animation.addByPrefix(prefix, prefix, 24, true);
++						var initial:String = prefixes.contains('idle') ? 'idle' : (prefixes.contains('normal') ? 'normal' : prefixes[0]);
++						animated.animation.play(initial);
++						return animated;
++					}
++				}
++				return animated.loadGraphic(Paths.image(value));
++			case 'icon':
++				return new HealthIcon(value);
+ 			default:
+ 				throw 'Unsupported GUI element type: $kind';
+ 		}
+@@ -272,6 +324,8 @@
+ 		{
+ 			var file:String = layoutFile(state);
+ 			ensureDirectory(file.substring(0, file.lastIndexOf('/')));
++			if(FileSystem.exists(file))
++				File.saveContent(file + '.bak', File.getContent(file));
+ 			File.saveContent(file, haxe.Json.stringify(data, null, '\t'));
+ 			return;
+ 		}
+@@ -323,6 +377,8 @@
+ 			var offsetX:Float = readNumber(layout, 'x', 0);
+ 			var offsetY:Float = readNumber(layout, 'y', 0);
+ 			var scale:Float = readNumber(layout, 'scale', 1);
++			var scaleX:Float = readNumber(layout, 'scaleX', scale);
++			var scaleY:Float = readNumber(layout, 'scaleY', scale);
+ 			var alpha:Float = readNumber(layout, 'alpha', 1);
+ 			var rotation:Float = readNumber(layout, 'rotation', 0);
+ 			var textOverride:Dynamic = Reflect.field(layout, 'text');
+@@ -347,14 +403,26 @@
+ 			appliedTransform.baseVisible = baseVisible;
+ 			appliedTransform.outputX = baseX + offsetX;
+ 			appliedTransform.outputY = baseY + offsetY;
+-			appliedTransform.outputScaleX = baseScaleX * scale;
+-			appliedTransform.outputScaleY = baseScaleY * scale;
++			appliedTransform.outputScaleX = baseScaleX * scaleX;
++			appliedTransform.outputScaleY = baseScaleY * scaleY;
+ 			appliedTransform.outputAlpha = baseAlpha * alpha;
+ 			appliedTransform.outputRotation = baseRotation + rotation;
+ 			appliedTransform.outputVisible = visibleOverride == null ? baseVisible : cast visibleOverride;
+ 			appliedTransform.outputText = outputText;
+ 			if(textSprite != null && textSprite.text != outputText)
+ 				textSprite.text = outputText;
++			if(textSprite != null && (Reflect.field(layout, 'textSize') != null || Reflect.field(layout, 'textColor') != null
++				|| Reflect.field(layout, 'outlineColor') != null || Reflect.field(layout, 'outlineSize') != null
++				|| Reflect.field(layout, 'textAlignment') != null))
++			{
++				var textSize:Int = Std.int(readNumber(layout, 'textSize', textSprite.size));
++				var textColor:FlxColor = cast (Reflect.field(layout, 'textColor') == null ? textSprite.color : Reflect.field(layout, 'textColor'));
++				var outlineColor:FlxColor = cast (Reflect.field(layout, 'outlineColor') == null ? FlxColor.BLACK : Reflect.field(layout, 'outlineColor'));
++				var outlineSize:Float = readNumber(layout, 'outlineSize', 2);
++				var alignment:Dynamic = Reflect.field(layout, 'textAlignment');
++				if(alignment == null) alignment = CENTER;
++				textSprite.setFormat(Paths.font('vcr.ttf'), textSize, textColor, alignment, FlxTextBorderStyle.OUTLINE, outlineColor, outlineSize);
++			}
+ 			sprite.setPosition(appliedTransform.outputX, appliedTransform.outputY);
+ 			sprite.scale.set(appliedTransform.outputScaleX, appliedTransform.outputScaleY);
+ 			sprite.updateHitbox();
+--- a/source/backend/MusicBeatState.hx
++++ b/source/backend/MusicBeatState.hx
+@@ -82,21 +82,7 @@
+ 
+ 		#if desktop
+ 		if(FlxG.keys.justPressed.F6 && subState == null && !GUITransformManager.editorOpen)
+-		{
+-			GUITransformManager.editorOpen = true;
+-			var wasPersistentUpdate:Bool = persistentUpdate;
+-			var wasPersistentDraw:Bool = persistentDraw;
+-			var wasMouseVisible:Bool = FlxG.mouse.visible;
+-			persistentUpdate = false;
+-			persistentDraw = true;
+-			FlxG.mouse.visible = true;
+-			openSubState(new GUIEditorSubState(this, function()
+-			{
+-				persistentUpdate = wasPersistentUpdate;
+-				persistentDraw = wasPersistentDraw;
+-				FlxG.mouse.visible = wasMouseVisible;
+-			}));
+-		}
++			openGUIEditor();
+ 		#end
+ 		super.update(elapsed);
+ 		GUITransformManager.apply(this);
+@@ -106,6 +92,26 @@
+ 	{
+ 		GUITransformManager.forget(this);
+ 		super.destroy();
++	}
++
++
++	/** Opens the live visual editor over this exact game state. */
++	public function openGUIEditor():Void
++	{
++		if(subState != null || GUITransformManager.editorOpen) return;
++		GUITransformManager.editorOpen = true;
++		var wasPersistentUpdate:Bool = persistentUpdate;
++		var wasPersistentDraw:Bool = persistentDraw;
++		var wasMouseVisible:Bool = FlxG.mouse.visible;
++		persistentUpdate = false;
++		persistentDraw = true;
++		FlxG.mouse.visible = true;
++		openSubState(new GUIEditorSubState(this, function()
++		{
++			persistentUpdate = wasPersistentUpdate;
++			persistentDraw = wasPersistentDraw;
++			FlxG.mouse.visible = wasMouseVisible;
++		}));
+ 	}
+ 
+ 	private function updateSection():Void
+--- a/source/backend/MusicBeatSubstate.hx
++++ b/source/backend/MusicBeatSubstate.hx
+@@ -52,21 +52,7 @@
+ 
+ 		#if desktop
+ 		if(FlxG.keys.justPressed.F6 && subState == null && !GUITransformManager.editorOpen)
+-		{
+-			GUITransformManager.editorOpen = true;
+-			var wasPersistentUpdate:Bool = persistentUpdate;
+-			var wasPersistentDraw:Bool = persistentDraw;
+-			var wasMouseVisible:Bool = FlxG.mouse.visible;
+-			persistentUpdate = false;
+-			persistentDraw = true;
+-			FlxG.mouse.visible = true;
+-			openSubState(new GUIEditorSubState(this, function()
+-			{
+-				persistentUpdate = wasPersistentUpdate;
+-				persistentDraw = wasPersistentDraw;
+-				FlxG.mouse.visible = wasMouseVisible;
+-			}));
+-		}
++			openGUIEditor();
+ 		#end
+ 		super.update(elapsed);
+ 		GUITransformManager.apply(this);
+@@ -76,6 +62,26 @@
+ 	{
+ 		GUITransformManager.forget(this);
+ 		super.destroy();
++	}
++
++
++	/** Opens the live visual editor over this exact substate. */
++	public function openGUIEditor():Void
++	{
++		if(subState != null || GUITransformManager.editorOpen) return;
++		GUITransformManager.editorOpen = true;
++		var wasPersistentUpdate:Bool = persistentUpdate;
++		var wasPersistentDraw:Bool = persistentDraw;
++		var wasMouseVisible:Bool = FlxG.mouse.visible;
++		persistentUpdate = false;
++		persistentDraw = true;
++		FlxG.mouse.visible = true;
++		openSubState(new GUIEditorSubState(this, function()
++		{
++			persistentUpdate = wasPersistentUpdate;
++			persistentDraw = wasPersistentDraw;
++			FlxG.mouse.visible = wasMouseVisible;
++		}));
+ 	}
+ 
+ 	private function updateSection():Void
+--- a/source/states/MainMenuState.hx
++++ b/source/states/MainMenuState.hx
+@@ -21,6 +21,7 @@
+ 		#if MODS_ALLOWED 'mods', #end
+ 		#if ACHIEVEMENTS_ALLOWED 'awards', #end
+ 		'credits',
++		#if desktop 'gui_editor', #end
+ 		#if !switch 'donate', #end
+ 		'options'
+ 	];
+@@ -82,9 +83,9 @@
+ 		{
+ 			var offset:Float = 108 - (Math.max(optionShit.length, 4) - 4) * 80;
+ 			var menuItem:FlxSprite;
+-			if(StringTools.startsWith(optionShit[i], 'custom:'))
+-			{
+-				var label:String = optionShit[i].substr('custom:'.length);
++			if(StringTools.startsWith(optionShit[i], 'custom:') || optionShit[i] == 'gui_editor')
++			{
++				var label:String = optionShit[i] == 'gui_editor' ? 'GUI EDITOR' : optionShit[i].substr('custom:'.length);
+ 				var text:FlxText = new FlxText(0, (i * 140) + offset, FlxG.width, label.toUpperCase(), 42);
+ 				text.setFormat(Paths.font('vcr.ttf'), 42, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+ 				menuItem = text;
+@@ -162,7 +163,11 @@
+ 			if (controls.ACCEPT)
+ 			{
+ 				FlxG.sound.play(Paths.sound('confirmMenu'));
+-				if (optionShit[curSelected] == 'donate')
++				if (optionShit[curSelected] == 'gui_editor')
++				{
++					openGUIEditor();
++				}
++				else if (optionShit[curSelected] == 'donate')
+ 				{
+ 					CoolUtil.browserLoad('https://ninja-muffin24.itch.io/funkin');
+ 				}
+@@ -237,7 +242,7 @@
+ 	function changeItem(huh:Int = 0)
+ 	{
+ 		FlxG.sound.play(Paths.sound('scrollMenu'));
+-		if(StringTools.startsWith(optionShit[curSelected], 'custom:'))
++		if(StringTools.startsWith(optionShit[curSelected], 'custom:') || optionShit[curSelected] == 'gui_editor')
+ 			menuItems.members[curSelected].color = FlxColor.WHITE;
+ 		else
+ 		{
+@@ -253,7 +258,7 @@
+ 		if (curSelected < 0)
+ 			curSelected = menuItems.length - 1;
+ 
+-		if(StringTools.startsWith(optionShit[curSelected], 'custom:'))
++		if(StringTools.startsWith(optionShit[curSelected], 'custom:') || optionShit[curSelected] == 'gui_editor')
+ 			menuItems.members[curSelected].color = FlxColor.YELLOW;
+ 		else
+ 		{
+--- a/source/states/editors/GUIEditorSubState.hx
++++ b/source/states/editors/GUIEditorSubState.hx
+@@ -2,22 +2,26 @@
+ 
+ import backend.GUITransformManager;
+ import backend.MusicBeatSubstate;
+-import flixel.FlxBasic;
+ import flixel.FlxG;
+ import flixel.FlxSprite;
+ import flixel.addons.ui.FlxInputText;
+ import flixel.group.FlxGroup;
+ import flixel.text.FlxText;
+ import flixel.text.FlxText.FlxTextBorderStyle;
++import flixel.ui.FlxButton;
+ import flixel.util.FlxColor;
+-import flixel.ui.FlxButton;
+-
++import objects.HealthIcon;
++
++/**
++ * In-game visual GUI editor. It is opened as a substate so the current game
++ * screen remains visible underneath the editor chrome and can be edited live.
++ */
+ class GUIEditorSubState extends MusicBeatSubstate
+ {
+-	static inline var LEFT_WIDTH:Int = 188;
+-	static inline var RIGHT_WIDTH:Int = 236;
++	static inline var LEFT_WIDTH:Int = 220;
++	static inline var RIGHT_WIDTH:Int = 300;
+ 	static inline var PANEL_TOP:Int = 58;
+-	static inline var PANEL_BOTTOM:Int = 62;
++	static inline var PANEL_BOTTOM:Int = 74;
+ 
+ 	var targetState:FlxGroup;
+ 	var closeHandler:Void->Void;
+@@ -25,6 +29,7 @@
+ 	var layerRows:Array<FlxText> = [];
+ 	var layerIndices:Array<Int> = [];
+ 	var selected:Int = -1;
++	var layerOffset:Int = 0;
+ 	var layout:Dynamic;
+ 	var mode:String = 'Select';
+ 	var changed:Bool = false;
+@@ -34,7 +39,8 @@
+ 	var dragStartY:Float = 0;
+ 	var dragLayoutX:Float = 0;
+ 	var dragLayoutY:Float = 0;
+-	var dragStartScale:Float = 1;
++	var dragScaleX:Float = 1;
++	var dragScaleY:Float = 1;
+ 	var dragStartRotation:Float = 0;
+ 	var undoStack:Array<String> = [];
+ 	var redoStack:Array<String> = [];
+@@ -42,6 +48,7 @@
+ 	var detailsText:FlxText;
+ 	var statusText:FlxText;
+ 	var highlight:FlxSprite;
++	var iconLosingPreview:Bool = false;
+ 
+ 	public function new(targetState:FlxGroup, closeHandler:Void->Void)
+ 	{
+@@ -54,56 +61,84 @@
+ 	{
+ 		FlxG.mouse.visible = true;
+ 
+-		highlight = new FlxSprite().makeGraphic(1, 1, 0x4433CCFF);
++		highlight = new FlxSprite().makeGraphic(1, 1, 0x554D8DFF);
+ 		highlight.scrollFactor.set();
+ 		highlight.visible = false;
+ 		add(highlight);
+ 
+-		addPanel(0, 0, FlxG.width, PANEL_TOP, 0xEE10091B);
+-		addPanel(0, PANEL_TOP, LEFT_WIDTH, FlxG.height - PANEL_TOP - PANEL_BOTTOM, 0xE8171024);
+-		addPanel(FlxG.width - RIGHT_WIDTH, PANEL_TOP, RIGHT_WIDTH, FlxG.height - PANEL_TOP - PANEL_BOTTOM, 0xE8171024);
+-		addPanel(0, FlxG.height - PANEL_BOTTOM, FlxG.width, PANEL_BOTTOM, 0xEE10091B);
+-
+-		var title:FlxText = addText(12, 8, 205, 'GUI EDITOR', 22, FlxColor.WHITE, 'left');
+-		title.setFormat(Paths.font('vcr.ttf'), 22, FlxColor.WHITE, 'left', FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+-
+-		addButton('Save', 220, 10, 64, saveChanges);
+-		addButton('Undo', 290, 10, 64, undo);
+-		addButton('Redo', 360, 10, 64, redo);
+-		addButton('Add Text', 430, 10, 82, addTextElement);
+-		addButton('Add Box', 518, 10, 78, addRectangleElement);
+-		addButton('Add Image', 602, 10, 88, addImageElement);
+-		addButton('Delete', 696, 10, 74, deleteSelected);
+-		addButton('Exit', FlxG.width - 84, 10, 74, closeEditor);
+-
+-		addText(12, PANEL_TOP + 8, LEFT_WIDTH - 20, 'TOOLS', 18, FlxColor.CYAN, 'left');
+-		addButton('Select', 12, PANEL_TOP + 38, LEFT_WIDTH - 24, selectMode);
+-		addButton('Move', 12, PANEL_TOP + 72, LEFT_WIDTH - 24, moveMode);
+-		addButton('Resize', 12, PANEL_TOP + 106, LEFT_WIDTH - 24, resizeMode);
+-		addButton('Rotate', 12, PANEL_TOP + 140, LEFT_WIDTH - 24, rotateMode);
+-		addText(12, PANEL_TOP + 184, LEFT_WIDTH - 20, 'LAYERS', 18, FlxColor.CYAN, 'left');
+-
+-		var rightX:Int = FlxG.width - RIGHT_WIDTH + 10;
+-		addText(rightX, PANEL_TOP + 8, RIGHT_WIDTH - 20, 'ELEMENT PROPERTIES', 18, FlxColor.CYAN, 'left');
+-		detailsText = addText(rightX, PANEL_TOP + 38, RIGHT_WIDTH - 20, '', 16, FlxColor.WHITE, 'left');
+-		addText(rightX, PANEL_TOP + 160, RIGHT_WIDTH - 20, 'Text / image asset key:', 14, FlxColor.WHITE, 'left');
+-		textInput = new FlxInputText(rightX, PANEL_TOP + 182, RIGHT_WIDTH - 20, '', 16);
++		// Dark plum editor frame. The center remains transparent and shows the
++		// actual game state being edited, not a separate mock preview.
++		addPanel(0, 0, FlxG.width, PANEL_TOP, 0xF20C0716);
++		addPanel(0, PANEL_TOP, LEFT_WIDTH, FlxG.height - PANEL_TOP - PANEL_BOTTOM, 0xE8171025);
++		addPanel(FlxG.width - RIGHT_WIDTH, PANEL_TOP, RIGHT_WIDTH, FlxG.height - PANEL_TOP - PANEL_BOTTOM, 0xE8171025);
++		addPanel(0, FlxG.height - PANEL_BOTTOM, FlxG.width, PANEL_BOTTOM, 0xF20C0716);
++		addPanel(LEFT_WIDTH - 2, PANEL_TOP, 2, FlxG.height - PANEL_TOP - PANEL_BOTTOM, 0xFF9B2CFF);
++		addPanel(FlxG.width - RIGHT_WIDTH, PANEL_TOP, 2, FlxG.height - PANEL_TOP - PANEL_BOTTOM, 0xFF9B2CFF);
++
++		addText(14, 8, 205, 'PSYCH ENGINE 0.7.3', 17, 0xFFB875FF, 'left');
++		addText(15, 29, 205, 'BUILT-IN GUI EDITOR', 15, FlxColor.WHITE, 'left');
++		addButton('SAVE', 228, 12, 58, saveChanges);
++		addButton('UNDO', 290, 12, 58, undo);
++		addButton('REDO', 352, 12, 58, redo);
++		addButton('+ TEXT', 414, 12, 68, addTextElement);
++		addButton('+ BOX', 486, 12, 64, addRectangleElement);
++		addButton('+ IMAGE', 554, 12, 72, addImageElement);
++		addButton('+ ANIM', 630, 12, 70, addAnimatedElement);
++		addButton('+ ICON', 704, 12, 66, addIconElement);
++		addButton('DELETE', 774, 12, 68, deleteSelected);
++		addButton('EXIT', FlxG.width - 80, 12, 66, closeEditor);
++
++		// Tool and layer panel.
++		addText(12, 70, LEFT_WIDTH - 24, 'TOOLS', 18, 0xFFB875FF, 'left');
++		addButton('Select', 12, 98, LEFT_WIDTH - 24, selectMode);
++		addButton('Move', 12, 132, LEFT_WIDTH - 24, moveMode);
++		addButton('Resize', 12, 166, LEFT_WIDTH - 24, resizeMode);
++		addButton('Rotate', 12, 200, LEFT_WIDTH - 24, rotateMode);
++		addText(12, 240, 120, 'GUI LAYERS', 17, 0xFFB875FF, 'left');
++		addButton('UP', LEFT_WIDTH - 82, 236, 30, previousLayerPage);
++		addButton('DN', LEFT_WIDTH - 48, 236, 36, nextLayerPage);
++
++		// Properties panel.
++		var rightX:Int = FlxG.width - RIGHT_WIDTH + 12;
++		addText(rightX, 70, RIGHT_WIDTH - 24, 'ELEMENT PROPERTIES', 18, 0xFFB875FF, 'left');
++		detailsText = addText(rightX, 98, RIGHT_WIDTH - 24, '', 15, FlxColor.WHITE, 'left');
++		addText(rightX, 226, RIGHT_WIDTH - 24, 'TRANSFORM', 16, 0xFFB875FF, 'left');
++		var buttonW:Int = 62;
++		addButton('X -', rightX, 252, buttonW, function() adjustPosition(-1, 0));
++		addButton('X +', rightX + 66, 252, buttonW, function() adjustPosition(1, 0));
++		addButton('Y -', rightX + 132, 252, buttonW, function() adjustPosition(0, -1));
++		addButton('Y +', rightX + 198, 252, buttonW, function() adjustPosition(0, 1));
++		addButton('W -', rightX, 284, buttonW, function() adjustScale(-0.05, 0));
++		addButton('W +', rightX + 66, 284, buttonW, function() adjustScale(0.05, 0));
++		addButton('H -', rightX + 132, 284, buttonW, function() adjustScale(0, -0.05));
++		addButton('H +', rightX + 198, 284, buttonW, function() adjustScale(0, 0.05));
++		addButton('ROT -', rightX, 316, buttonW, function() adjustRotation(-5));
++		addButton('ROT +', rightX + 66, 316, buttonW, function() adjustRotation(5));
++		addButton('ALPHA -', rightX + 132, 316, buttonW, function() adjustAlpha(-0.05));
++		addButton('ALPHA +', rightX + 198, 316, buttonW, function() adjustAlpha(0.05));
++
++		addText(rightX, 354, RIGHT_WIDTH - 24, 'TEXT / ASSET CONTENT', 16, 0xFFB875FF, 'left');
++		textInput = new FlxInputText(rightX, 378, RIGHT_WIDTH - 24, '', 15);
+ 		textInput.scrollFactor.set();
+ 		textInput.callback = function(text:String, action:String)
+ 		{
+-			if(action == 'enter')
+-				applyText();
++			if(action == 'enter') applyTextOrContent();
+ 		};
+ 		add(textInput);
+-		addButton('Apply text', rightX, PANEL_TOP + 210, RIGHT_WIDTH - 20, applyText);
+-		addButton('Toggle visibility', rightX, PANEL_TOP + 246, RIGHT_WIDTH - 20, toggleVisibility);
+-		addButton('Lock / unlock', rightX, PANEL_TOP + 282, RIGHT_WIDTH - 20, toggleLock);
+-
+-		addText(790, 10, FlxG.width - 900, Type.getClassName(Type.getClass(targetState)), 14, FlxColor.YELLOW, 'right');
+-		statusText = addText(12, FlxG.height - PANEL_BOTTOM + 4, FlxG.width - 24, '', 14, FlxColor.YELLOW, 'left');
+-		addText(12, FlxG.height - 30, FlxG.width - 24,
+-			'Drag to edit  |  Arrows move  |  Q/E resize  |  R rotate  |  H hide  |  Ctrl+Z undo  |  Ctrl+S save  |  Esc exit',
+-			14, FlxColor.WHITE, 'left');
++		addButton('APPLY', rightX, 410, 78, applyTextOrContent);
++		addButton('TEXT SIZE -', rightX + 82, 410, 88, function() adjustTextSize(-2));
++		addButton('TEXT SIZE +', rightX + 174, 410, 98, function() adjustTextSize(2));
++		addButton('TEXT COLOR', rightX, 444, 112, cycleTextColor);
++		addButton('ALIGNMENT', rightX + 116, 444, 112, cycleTextAlignment);
++		addButton('VISIBLE', rightX, 478, 82, toggleVisibility);
++		addButton('LOCK', rightX + 86, 478, 82, toggleLock);
++		addButton('PREVIEW ANIM', rightX + 172, 478, 100, previewAnimation);
++		addText(rightX, 524, RIGHT_WIDTH - 24, 'TIP: Select an object in the live game area.\nEnter text for a new text object, or an asset key for images / atlases / icons.', 13, 0xFFD8C8FF, 'left');
++
++		statusText = addText(12, FlxG.height - 34, FlxG.width - 24, 'Ready. Select an element in the center preview.', 14, FlxColor.YELLOW, 'left');
++		addText(12, FlxG.height - 63, FlxG.width - 24,
++			'DRAG: move  |  ARROWS: nudge  |  SHIFT: faster  |  Q/E: scale  |  R: rotate  |  Z/X: alpha  |  CTRL+Z/Y: undo/redo  |  CTRL+S: save  |  ESC: exit',
++			13, FlxColor.WHITE, 'left');
+ 
+ 		refreshTargets();
+ 		super.create();
+@@ -118,7 +153,7 @@
+ 			closeWithF6 = false;
+ 		}
+ 
+-		if(textInput.hasFocus)
++		if(textInput != null && textInput.hasFocus)
+ 		{
+ 			if(FlxG.keys.justPressed.ESCAPE)
+ 				textInput.hasFocus = false;
+@@ -156,7 +191,19 @@
+ 		}
+ 
+ 		super.update(elapsed);
++		updateSelectedAnimation(elapsed);
+ 		refreshHighlight();
++	}
++
++	// The game state is paused while editing. Advance only the selected
++	// object's animation so atlas sprites and HealthIcon idle/losing previews
++	// remain inspectable without allowing gameplay or menu input to continue.
++	function updateSelectedAnimation(elapsed:Float):Void
++	{
++		if(selected < 0 || selected >= targets.length) return;
++		var sprite:FlxSprite = targets[selected].sprite;
++		if(sprite != null && sprite.exists && sprite.active && sprite.animation != null && sprite.animation.curAnim != null)
++			sprite.update(elapsed);
+ 	}
+ 
+ 	function addPanel(x:Float, y:Float, width:Float, height:Float, color:FlxColor):Void
+@@ -187,6 +234,9 @@
+ 		targets = GUITransformManager.collect(targetState);
+ 		if(selected >= targets.length)
+ 			selected = targets.length - 1;
++		if(selected < 0 && targets.length > 0)
++			selected = targets.length - 1;
++		layerOffset = Std.int(Math.max(0, Math.min(layerOffset, targets.length - 1)));
+ 		refreshLayerRows();
+ 		refreshSelection();
+ 	}
+@@ -198,17 +248,20 @@
+ 		layerRows = [];
+ 		layerIndices = [];
+ 
+-		var startY:Int = PANEL_TOP + 212;
+-		var visibleRows:Int = Std.int((FlxG.height - PANEL_BOTTOM - startY) / 24);
+-		var first:Int = Std.int(Math.max(0, Math.min(selected - visibleRows + 1, targets.length - visibleRows)));
+-		for(i in first...targets.length)
+-		{
+-			if(i >= first + visibleRows)
+-				break;
++		var startY:Int = 266;
++		var visibleRows:Int = Std.int((FlxG.height - PANEL_BOTTOM - startY - 8) / 23);
++		if(visibleRows < 1) visibleRows = 1;
++		var end:Int = Std.int(Math.min(targets.length, layerOffset + visibleRows));
++		for(i in layerOffset...end)
++		{
++			var target:Dynamic = targets[i];
++			var sprite:FlxSprite = target.sprite;
+ 			var prefix:String = i == selected ? '> ' : '  ';
+-			var target:Dynamic = targets[i];
+-			var row:FlxText = addText(12, startY + (i - first) * 24, LEFT_WIDTH - 20,
+-				prefix + shortLabel(target.label), 14, i == selected ? FlxColor.YELLOW : FlxColor.WHITE, 'left');
++			var stateMark:String = sprite.visible ? '● ' : '○ ';
++			var lockMark:String = isTargetLocked(target.path) ? 'L ' : '';
++			var row:FlxText = addText(12, startY + (i - layerOffset) * 23, LEFT_WIDTH - 24,
++				prefix + stateMark + lockMark + shortLabel(target.label), 13,
++				i == selected ? 0xFFFFD45C : FlxColor.WHITE, 'left');
+ 			layerRows.push(row);
+ 			layerIndices.push(i);
+ 		}
+@@ -227,43 +280,59 @@
+ 		}
+ 	}
+ 
++	function previousLayerPage():Void
++	{
++		layerOffset = Std.int(Math.max(0, layerOffset - 8));
++		refreshLayerRows();
++	}
++
++	function nextLayerPage():Void
++	{
++		var visibleRows:Int = Std.int((FlxG.height - PANEL_BOTTOM - 274) / 23);
++		layerOffset = Std.int(Math.min(Math.max(0, targets.length - 1), layerOffset + Math.max(1, visibleRows)));
++		refreshLayerRows();
++	}
++
+ 	function shortLabel(value:String):String
+ 	{
+-		return value.length > 20 ? value.substr(0, 17) + '...' : value;
+-	}
+-
+-	function refreshSelection():Void
++		return value.length > 22 ? value.substr(0, 19) + '...' : value;
++	}
++
++	function refreshSelection(refreshLayers:Bool = true):Void
+ 	{
+ 		if(selected < 0 || selected >= targets.length)
+ 		{
+ 			layout = null;
+-			detailsText.text = 'No GUI elements found.\nUse Add Text, Add Box,\nor Add Image to create one.';
+-			textInput.visible = true;
+-			textInput.active = true;
++			detailsText.text = 'No GUI elements found.\nUse the toolbar to add text,\nshapes, images or animated icons.';
++			if(textInput != null && !textInput.hasFocus) textInput.text = '';
+ 			highlight.visible = false;
+-			refreshLayerRows();
++			if(refreshLayers) refreshLayerRows();
+ 			return;
+ 		}
+ 
+ 		layout = GUITransformManager.getLayout(targetState, targets[selected].path);
+ 		var sprite:FlxSprite = targets[selected].sprite;
+ 		var locked:Bool = isLocked();
+-		detailsText.text = targets[selected].label
+-			+ '\nX  ' + Std.int(sprite.x) + '     Y  ' + Std.int(sprite.y)
+-			+ '\nScale  ' + Math.round(layout.scale * 100) + '%'
+-			+ '\nRotation  ' + Math.round(layout.rotation) + ' deg'
++		var width:Float = sprite.width;
++		var height:Float = sprite.height;
++		detailsText.text = shortLabel(targets[selected].label)
++			+ '\nX  ' + Std.int(sprite.x) + '       Y  ' + Std.int(sprite.y)
++			+ '\nWidth  ' + Std.int(width) + '   Height  ' + Std.int(height)
++			+ '\nScale X  ' + Math.round(layout.scaleX * 100) + '%  Y  ' + Math.round(layout.scaleY * 100) + '%'
++			+ '\nRotation  ' + Math.round(layout.rotation) + '°'
+ 			+ '\nOpacity  ' + Math.round(layout.alpha * 100) + '%'
+-			+ '\nVisible  ' + (sprite.visible ? 'Yes' : 'No')
+-			+ '\nLocked  ' + (locked ? 'Yes' : 'No');
+-		textInput.visible = true;
+-		textInput.active = true;
+-		if(Std.isOfType(sprite, FlxText))
+-			textInput.text = layout.text == null ? cast(sprite, FlxText).text : layout.text;
+-		else if(layout.created != null)
+-			textInput.text = layout.created.type == 'image' ? layout.created.value : '';
+-		else
+-			textInput.text = '';
+-		refreshLayerRows();
++			+ '\nVisible  ' + (sprite.visible ? 'Yes' : 'No') + '   Locked  ' + (locked ? 'Yes' : 'No');
++
++		if(textInput != null && !textInput.hasFocus)
++		{
++			if(Std.isOfType(sprite, FlxText))
++				textInput.text = layout.text == null ? cast(sprite, FlxText).text : layout.text;
++			else if(layout.created != null)
++				textInput.text = layout.created.value == null ? '' : Std.string(layout.created.value);
++			else
++				textInput.text = '';
++		}
++		if(refreshLayers) refreshLayerRows();
+ 		refreshHighlight();
+ 	}
+ 
+@@ -280,7 +349,10 @@
+ 			highlight.visible = false;
+ 			return;
+ 		}
+-		highlight.makeGraphic(Std.int(Math.max(8, sprite.width + 8)), Std.int(Math.max(8, sprite.height + 8)), 0x4433CCFF);
++		var highlightWidth:Int = Std.int(Math.max(8, sprite.width + 8));
++		var highlightHeight:Int = Std.int(Math.max(8, sprite.height + 8));
++		if(Std.int(highlight.width) != highlightWidth || Std.int(highlight.height) != highlightHeight)
++			highlight.makeGraphic(highlightWidth, highlightHeight, 0x554D8DFF);
+ 		highlight.setPosition(sprite.x - 4, sprite.y - 4);
+ 		highlight.cameras = sprite.cameras;
+ 		highlight.visible = true;
+@@ -294,36 +366,17 @@
+ 		if(FlxG.keys.justPressed.RIGHT) { beginEdit(); layout.x += step; modified = true; }
+ 		if(FlxG.keys.justPressed.UP) { beginEdit(); layout.y -= step; modified = true; }
+ 		if(FlxG.keys.justPressed.DOWN) { beginEdit(); layout.y += step; modified = true; }
+-		if(FlxG.keys.justPressed.Q) { beginEdit(); layout.scale = Math.max(0.1, layout.scale - 0.05); modified = true; }
+-		if(FlxG.keys.justPressed.E) { beginEdit(); layout.scale = Math.min(5, layout.scale + 0.05); modified = true; }
+-		if(FlxG.keys.justPressed.R) { beginEdit(); layout.rotation += 15; modified = true; }
++		if(FlxG.keys.justPressed.Q) { beginEdit(); layout.scaleX = Math.max(0.05, layout.scaleX - 0.05); layout.scaleY = Math.max(0.05, layout.scaleY - 0.05); modified = true; }
++		if(FlxG.keys.justPressed.E) { beginEdit(); layout.scaleX = Math.min(8, layout.scaleX + 0.05); layout.scaleY = Math.min(8, layout.scaleY + 0.05); modified = true; }
++		if(FlxG.keys.justPressed.R) { beginEdit(); layout.rotation += 5; modified = true; }
+ 		if(FlxG.keys.justPressed.Z) { beginEdit(); layout.alpha = Math.max(0, layout.alpha - 0.05); modified = true; }
+ 		if(FlxG.keys.justPressed.X) { beginEdit(); layout.alpha = Math.min(1, layout.alpha + 0.05); modified = true; }
+ 		if(FlxG.keys.justPressed.H) toggleVisibility();
+-		if(modified)
+-			applyLayout();
++		if(modified) applyLayout();
+ 	}
+ 
+ 	function beginCanvasGesture():Void
+ 	{
+-		if(selected >= 0 && selected < targets.length && mode != 'Select' && hitSelected(FlxG.mouse.x, FlxG.mouse.y))
+-		{
+-			if(isLocked())
+-			{
+-				statusText.text = 'Selected layer is locked.';
+-				return;
+-			}
+-			beginEdit();
+-			dragging = true;
+-			dragStartX = FlxG.mouse.x;
+-			dragStartY = FlxG.mouse.y;
+-			dragLayoutX = layout.x;
+-			dragLayoutY = layout.y;
+-			dragStartScale = layout.scale;
+-			dragStartRotation = layout.rotation;
+-			return;
+-		}
+-
+ 		for(i in 0...targets.length)
+ 		{
+ 			var index:Int = targets.length - 1 - i;
+@@ -331,25 +384,24 @@
+ 			{
+ 				selected = index;
+ 				refreshSelection();
+-				if(mode != 'Select' && !isLocked())
++				if(mode == 'Select') return;
++				if(isLocked())
+ 				{
+-					beginEdit();
+-					dragging = true;
+-					dragStartX = FlxG.mouse.x;
+-					dragStartY = FlxG.mouse.y;
+-					dragLayoutX = layout.x;
+-					dragLayoutY = layout.y;
+-					dragStartScale = layout.scale;
+-					dragStartRotation = layout.rotation;
++					statusText.text = 'Selected layer is locked. Unlock it in Element Properties.';
++					return;
+ 				}
++				beginEdit();
++				dragging = true;
++				dragStartX = FlxG.mouse.x;
++				dragStartY = FlxG.mouse.y;
++				dragLayoutX = layout.x;
++				dragLayoutY = layout.y;
++				dragScaleX = layout.scaleX;
++				dragScaleY = layout.scaleY;
++				dragStartRotation = layout.rotation;
+ 				return;
+ 			}
+ 		}
+-	}
+-
+-	function hitSelected(x:Float, y:Float):Bool
+-	{
+-		return selected >= 0 && selected < targets.length && hitTarget(targets[selected], x, y);
+ 	}
+ 
+ 	function hitTarget(target:Dynamic, x:Float, y:Float):Bool
+@@ -368,7 +420,8 @@
+ 				layout.x = dragLayoutX + dx;
+ 				layout.y = dragLayoutY + dy;
+ 			case 'Resize':
+-				layout.scale = Math.max(0.1, Math.min(5, dragStartScale + (dx + dy) / 400));
++				layout.scaleX = Math.max(0.05, Math.min(8, dragScaleX + dx / 300));
++				layout.scaleY = Math.max(0.05, Math.min(8, dragScaleY + dy / 300));
+ 			case 'Rotate':
+ 				layout.rotation = dragStartRotation + dx;
+ 		}
+@@ -378,7 +431,7 @@
+ 	function beginEdit():Void
+ 	{
+ 		undoStack.push(GUITransformManager.capture(targetState));
+-		if(undoStack.length > 50)
++		if(undoStack.length > 80)
+ 			undoStack.shift();
+ 		redoStack = [];
+ 		changed = true;
+@@ -391,86 +444,171 @@
+ 		GUITransformManager.setLayout(targetState, targets[selected].path, layout);
+ 		GUITransformManager.apply(targetState);
+ 		changed = true;
+-		refreshSelection();
+-		statusText.text = 'Unsaved changes';
+-	}
+-
+-	function applyText():Void
+-	{
+-		if(selected < 0 || selected >= targets.length || !Std.isOfType(targets[selected].sprite, FlxText))
+-			return;
+-		beginEdit();
+-		layout.text = textInput.text;
+-		applyLayout();
+-		textInput.hasFocus = false;
+-	}
+-
+-	function selectMode():Void { mode = 'Select'; statusText.text = 'Select an element.'; }
+-	function moveMode():Void { mode = 'Move'; statusText.text = 'Drag an element to move it.'; }
+-	function resizeMode():Void { mode = 'Resize'; statusText.text = 'Drag an element to resize it.'; }
+-	function rotateMode():Void { mode = 'Rotate'; statusText.text = 'Drag horizontally to rotate.'; }
++		refreshSelection(false);
++		statusText.text = 'Unsaved changes — ' + shortLabel(targets[selected].label);
++	}
++
++	function applyTextOrContent():Void
++	{
++		if(selected < 0 || selected >= targets.length)
++			return;
++		var sprite:FlxSprite = targets[selected].sprite;
++		if(Std.isOfType(sprite, FlxText))
++		{
++			beginEdit();
++			layout.text = textInput.text;
++			applyLayout();
++			textInput.hasFocus = false;
++		}
++		else if(layout.created != null)
++		{
++			statusText.text = 'Asset keys are set when an image / atlas / icon is created. Recreate it to change its source.';
++		}
++	}
++
++	function selectMode():Void { mode = 'Select'; statusText.text = 'SELECT — click an object in the live game area.'; }
++	function moveMode():Void { mode = 'Move'; statusText.text = 'MOVE — drag an object in the live game area.'; }
++	function resizeMode():Void { mode = 'Resize'; statusText.text = 'RESIZE — drag horizontally / vertically to scale each axis.'; }
++	function rotateMode():Void { mode = 'Rotate'; statusText.text = 'ROTATE — drag horizontally to rotate the selected object.'; }
+ 
+ 	function addTextElement():Void
++	{
++		var value:String = StringTools.trim(textInput.text);
++		if(value.length == 0) value = 'New GUI Text';
++		addElement('text', 'GUI Text', value);
++	}
++
++	function addRectangleElement():Void
++	{
++		addElement('rectangle', 'GUI Box', '');
++	}
++
++	function addImageElement():Void
+ 	{
+ 		var value:String = StringTools.trim(textInput.text);
+ 		if(value.length == 0)
+-			value = 'New text';
+-		addElement('text', 'GUI Text', value);
+-	}
+-
+-	function addRectangleElement():Void
+-	{
+-		addElement('rectangle', 'GUI Box', '');
+-	}
+-
+-	function addImageElement():Void
++		{
++			statusText.text = 'Enter an image key first, e.g. menuDesat or icons/bf.';
++			return;
++		}
++		addElement('image', 'GUI Image', value);
++	}
++
++	function addAnimatedElement():Void
+ 	{
+ 		var value:String = StringTools.trim(textInput.text);
+ 		if(value.length == 0)
+ 		{
+-			statusText.text = 'Enter a mod image key first, e.g. gui/logo.';
+-			return;
+-		}
+-		addElement('image', 'GUI Image', value);
++			statusText.text = 'Enter a Sparrow atlas key, e.g. icons/bf or characters/myCharacter.';
++			return;
++		}
++		addElement('animated', 'Animated Sprite', value);
++	}
++
++	function addIconElement():Void
++	{
++		var value:String = StringTools.trim(textInput.text);
++		if(value.length == 0) value = 'bf';
++		addElement('icon', 'Health Icon', value);
+ 	}
+ 
+ 	function addElement(kind:String, baseName:String, value:String):Void
+ 	{
+-		beginEdit();
+-		var name:String = baseName + ' ' + (targets.length + 1);
+-		var path:String = GUITransformManager.createElement(targetState, kind, name, value,
+-			FlxG.width * 0.42, FlxG.height * 0.42);
+-		GUITransformManager.apply(targetState);
+-		targets = GUITransformManager.collect(targetState);
+-		for(i in 0...targets.length)
+-		{
+-			if(targets[i].path == path)
++		try
++		{
++			beginEdit();
++			var name:String = baseName + ' ' + (targets.length + 1);
++			var path:String = GUITransformManager.createElement(targetState, kind, name, value, FlxG.width * 0.42, FlxG.height * 0.42);
++			GUITransformManager.apply(targetState);
++			targets = GUITransformManager.collect(targetState);
++			for(i in 0...targets.length)
+ 			{
+-				selected = i;
+-				break;
++				if(targets[i].path == path)
++				{
++					selected = i;
++					break;
++				}
+ 			}
+-		}
+-		refreshSelection();
+-		statusText.text = 'Created ' + name + '.';
++			layerOffset = Std.int(Math.max(0, selected - 8));
++			refreshSelection();
++			statusText.text = 'Created ' + name + '. Save to keep it in this mod GUI layout.';
++		}
++		catch(error:Dynamic)
++		{
++			statusText.text = 'Could not create element: ' + Std.string(error);
++		}
+ 	}
+ 
+ 	function deleteSelected():Void
+ 	{
+-		if(selected < 0 || selected >= targets.length)
+-			return;
++		if(selected < 0 || selected >= targets.length) return;
+ 		beginEdit();
+ 		GUITransformManager.deleteElement(targetState, targets[selected].path);
+ 		targets = GUITransformManager.collect(targetState);
+ 		selected = Std.int(Math.min(selected, targets.length - 1));
+ 		GUITransformManager.apply(targetState);
+ 		refreshSelection();
+-		statusText.text = 'Element deleted. Ctrl+Z restores it.';
++		statusText.text = 'Element removed / hidden. Ctrl+Z restores it.';
++	}
++
++	function adjustPosition(dx:Float, dy:Float):Void
++	{
++		if(!canEditSelected()) return;
++		beginEdit(); layout.x += dx; layout.y += dy; applyLayout();
++	}
++
++	function adjustScale(dx:Float, dy:Float):Void
++	{
++		if(!canEditSelected()) return;
++		beginEdit();
++		layout.scaleX = Math.max(0.05, Math.min(8, layout.scaleX + dx));
++		layout.scaleY = Math.max(0.05, Math.min(8, layout.scaleY + dy));
++		applyLayout();
++	}
++
++	function adjustRotation(amount:Float):Void
++	{
++		if(!canEditSelected()) return;
++		beginEdit(); layout.rotation += amount; applyLayout();
++	}
++
++	function adjustAlpha(amount:Float):Void
++	{
++		if(!canEditSelected()) return;
++		beginEdit(); layout.alpha = Math.max(0, Math.min(1, layout.alpha + amount)); applyLayout();
++	}
++
++	function adjustTextSize(amount:Int):Void
++	{
++		if(!canEditSelected() || !Std.isOfType(targets[selected].sprite, FlxText)) return;
++		beginEdit();
++		var text:FlxText = cast targets[selected].sprite;
++		layout.textSize = Std.int(Math.max(8, Math.min(160, (layout.textSize == null ? text.size : layout.textSize) + amount)));
++		applyLayout();
++	}
++
++	function cycleTextColor():Void
++	{
++		if(!canEditSelected() || !Std.isOfType(targets[selected].sprite, FlxText)) return;
++		beginEdit();
++		var current:Dynamic = layout.textColor;
++		var color:Int = current == null ? 0xFFFFFFFF : cast current;
++		layout.textColor = color == 0xFFFFFFFF ? 0xFFFF4DFF : (color == 0xFFFF4DFF ? 0xFF40E8FF : 0xFFFFFFFF);
++		applyLayout();
++	}
++
++	function cycleTextAlignment():Void
++	{
++		if(!canEditSelected() || !Std.isOfType(targets[selected].sprite, FlxText)) return;
++		beginEdit();
++		var current:String = layout.textAlignment == null ? 'center' : Std.string(layout.textAlignment).toLowerCase();
++		layout.textAlignment = current == 'center' ? 'left' : (current == 'left' ? 'right' : 'center');
++		applyLayout();
+ 	}
+ 
+ 	function toggleVisibility():Void
+ 	{
+-		if(selected < 0 || selected >= targets.length)
+-			return;
++		if(selected < 0 || selected >= targets.length) return;
+ 		beginEdit();
+ 		layout.visible = !targets[selected].sprite.visible;
+ 		applyLayout();
+@@ -478,12 +616,39 @@
+ 
+ 	function toggleLock():Void
+ 	{
+-		if(selected < 0 || selected >= targets.length)
+-			return;
++		if(selected < 0 || selected >= targets.length) return;
+ 		beginEdit();
+ 		layout.locked = !isLocked();
+ 		GUITransformManager.setLayout(targetState, targets[selected].path, layout);
+ 		refreshSelection();
++		statusText.text = isLocked() ? 'Layer locked.' : 'Layer unlocked.';
++	}
++
++	function previewAnimation():Void
++	{
++		if(selected < 0 || selected >= targets.length) return;
++		var sprite:FlxSprite = targets[selected].sprite;
++		if(Std.isOfType(sprite, HealthIcon))
++		{
++			iconLosingPreview = !iconLosingPreview;
++			cast(sprite, HealthIcon).setLosingIcon(iconLosingPreview);
++			statusText.text = iconLosingPreview ? 'Previewing the losing icon animation.' : 'Previewing the normal icon animation.';
++			return;
++		}
++		if(sprite.animation != null && sprite.animation.curAnim != null)
++		{
++			var name:String = sprite.animation.curAnim.name;
++			sprite.animation.play(name, true);
++			statusText.text = 'Restarted animation: ' + name;
++		}
++		else
++			statusText.text = 'This element has no animation to preview.';
++	}
++
++	function isTargetLocked(path:String):Bool
++	{
++		var value:Dynamic = GUITransformManager.getLayout(targetState, path);
++		return value != null && value.locked == true;
+ 	}
+ 
+ 	function isLocked():Bool
+@@ -491,13 +656,23 @@
+ 		return layout != null && layout.locked == true;
+ 	}
+ 
++	function canEditSelected():Bool
++	{
++		if(selected < 0 || selected >= targets.length || isLocked())
++		{
++			if(isLocked()) statusText.text = 'This layer is locked. Unlock it first.';
++			return false;
++		}
++		return true;
++	}
++
+ 	function undo():Void
+ 	{
+-		if(undoStack.length == 0)
+-			return;
++		if(undoStack.length == 0) return;
+ 		redoStack.push(GUITransformManager.capture(targetState));
+ 		GUITransformManager.restore(targetState, undoStack.pop());
+ 		targets = GUITransformManager.collect(targetState);
++		selected = Std.int(Math.min(selected, targets.length - 1));
+ 		changed = true;
+ 		refreshSelection();
+ 		statusText.text = 'Undo applied.';
+@@ -505,11 +680,11 @@
+ 
+ 	function redo():Void
+ 	{
+-		if(redoStack.length == 0)
+-			return;
++		if(redoStack.length == 0) return;
+ 		undoStack.push(GUITransformManager.capture(targetState));
+ 		GUITransformManager.restore(targetState, redoStack.pop());
+ 		targets = GUITransformManager.collect(targetState);
++		selected = Std.int(Math.min(selected, targets.length - 1));
+ 		changed = true;
+ 		refreshSelection();
+ 		statusText.text = 'Redo applied.';
+@@ -517,11 +692,18 @@
+ 
+ 	function saveChanges():Void
+ 	{
+-		GUITransformManager.save(targetState);
+-		changed = false;
+-		statusText.text = 'Saved to the active mod GUI layout.';
+-		FlxG.sound.play(Paths.sound('confirmMenu'), 0.5);
+-		refreshSelection();
++		try
++		{
++			GUITransformManager.save(targetState);
++			changed = false;
++			statusText.text = 'Saved GUI layout. Existing mod layouts are backed up as .bak.';
++			FlxG.sound.play(Paths.sound('confirmMenu'), 0.5);
++			refreshSelection();
++		}
++		catch(error:Dynamic)
++		{
++			statusText.text = 'Save failed: ' + Std.string(error);
++		}
+ 	}
+ 
+ 	function overEditorPanels():Bool
+@@ -533,8 +715,7 @@
+ 
+ 	function closeEditor():Void
+ 	{
+-		if(changed)
+-			saveChanges();
++		if(changed) saveChanges();
+ 		GUITransformManager.apply(targetState);
+ 		closeHandler();
+ 		GUITransformManager.editorOpen = false;
+--- a/source/states/editors/GUIEditorState.hx
++++ b/source/states/editors/GUIEditorState.hx
+@@ -21,8 +21,8 @@
+ 		bg.color = 0xFF353535;
+ 		add(bg);
+ 
+-		var title:FlxText = new FlxText(0, 16, FlxG.width, 'GUI EDITOR', 32);
+-		title.setFormat(Paths.font('vcr.ttf'), 32, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
++		var title:FlxText = new FlxText(0, 16, FlxG.width, 'GUI SCREEN MANAGER', 30);
++		title.setFormat(Paths.font('vcr.ttf'), 30, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+ 		add(title);
+ 
+ 		var modName:String = 'Global preferences';
+@@ -66,7 +66,7 @@
+ 		add(statusText);
+ 
+ 		var help:FlxText = new FlxText(24, FlxG.height - 54, FlxG.width - 48,
+-			'Type an existing screen name to edit it, or a new name to create one. ENTER saves the focused field. F6 edits a live GUI. ESC returns.',
++			'Create custom selectable screens and their text/image elements here. Use GUI EDITOR from the main menu or F6 to edit the live game interface. ESC returns.',
+ 			14);
+ 		help.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+ 		add(help);
+--- a/source/states/editors/MasterEditorMenu.hx
++++ b/source/states/editors/MasterEditorMenu.hx
+@@ -17,7 +17,7 @@
+ 		'Dialogue Editor',
+ 		'Dialogue Portrait Editor',
+ 		'Note Splash Debug',
+-		'GUI Editor'
++		'GUI Screen Manager'
+ 	];
+ 	private var grpTexts:FlxTypedGroup<Alphabet>;
+ 	private var directories:Array<String> = [null];
+@@ -119,7 +119,7 @@
+ 					LoadingState.loadAndSwitchState(new DialogueCharacterEditorState(), false);
+ 				case 'Note Splash Debug':
+ 					MusicBeatState.switchState(new NoteSplashDebugState());
+-				case 'GUI Editor':
++				case 'GUI Screen Manager':
+ 					MusicBeatState.switchState(new GUIEditorState());
+ 			}
+ 			FlxG.sound.music.volume = 0;

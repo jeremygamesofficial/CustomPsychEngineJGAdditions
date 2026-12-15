@@ -1,0 +1,2862 @@
+--- a/example_mods/My-Mod/data/gui/README.md
++++ b/example_mods/My-Mod/data/gui/README.md
+@@ -1,21 +1,20 @@
+ # In-game GUI editor
+ 
+-Open **GUI Editor** from the main menu to edit the live main menu, or open any supported menu and press **F6**. Changes appear immediately on the running screen and save to this mod's `data/gui/layouts/` folder.
++Open **GUI Editor** from the main menu's developer menu (press **7**). The editor previews the current screen inside its center canvas and applies changes temporarily while you work. Saved layouts are written to this mod's `data/gui/layouts/` folder.
+ 
+ ## Editing
+ 
+-- Select layers from the list or click an object in the preview.
++- Select objects from the hierarchy or click their rendered graphics in the canvas. Hold **Alt** and click repeatedly to cycle through overlapping objects.
+ - Use **Select**, **Move**, **Resize**, and **Rotate** tools; drag objects directly in the preview.
+-- Edit position, independent X/Y scale, rotation, opacity, and tint in the properties panel.
+-- Edit text content; create new text, rectangle, and image objects.
+-- Hide or lock layers. Undo and redo edits, or reset the layout to its original state.
+-- Saving an existing mod layout keeps the previous version as a `.bak` file.
+-- For images, enter the mod asset key without `.png`, such as `gui/logo`.
+-
+-The GUI editor is available from the main menu and with **F6** in desktop builds. **Ctrl+S** saves, **Ctrl+Z/Y** undo/redo, and **Escape** exits. Layouts are specific to the state and active mod.
++- Edit position, independent X/Y scale, rotation, opacity, and text properties in the inspector.
++- Create text, rectangle, image, animated Sparrow sprite, and HealthIcon elements.
++- Hide or lock layers. Use **Ctrl+Z / Ctrl+Y** for undo / redo and **Ctrl+S** to save.
++- **Escape** exits the live editor. Unsaved changes are saved before exit; if saving fails, the editor remains open.
++- Saving a mod layout retains the previous version as a `.bak` backup.
++- For image and Sparrow atlas assets, enter the asset key without its extension, for example `gui/logo`.
+ 
+ ## Scope and compatibility
+ 
+-The editor scans visible and hidden Flixel sprites/text in the active state. It can reposition, scale, rotate, tint, hide, and edit text on those objects. New editor-created text, rectangles, and images are saved as data and recreated when that state loads.
++The live editor inspects renderable Flixel sprites and text in the active state, including nested FlxGroups. It cannot edit arbitrary OpenFL display objects or custom draw calls. Animated sprites can be previewed, but this is not a frame-by-frame animation timeline.
+ 
+-This version does not yet include animation timelines, Lua source editing, button wiring, layer reordering, import/export tools, or support for every engine interface. Arbitrary custom drawing and non-Flixel objects cannot be inspected.
++The separate **GUI Screen Workspace (Optional)** manages reusable mod GUI screens. It is not required to use the live editor.
+--- a/example_mods/My-Mod/data/gui/layouts/README.md
++++ b/example_mods/My-Mod/data/gui/layouts/README.md
+@@ -1,5 +1,5 @@
+ # GUI layouts
+ 
+-The in-game GUI editor writes one JSON file per edited state in this directory. Files contain per-object offsets, scale, rotation, opacity, visibility, tint, text overrides, and definitions for editor-created text, rectangle, and image objects.
++The in-game GUI editor writes one JSON file per edited state in this directory. Files contain per-object position offsets, X/Y scale, rotation, opacity, visibility, text overrides/style, and definitions for editor-created text, rectangle, image, animated Sparrow sprite, and HealthIcon objects.
+ 
+-Use the in-game editor to change layouts; member paths for engine/mod objects depend on the screen's Flixel object hierarchy. Editor-created elements use generated stable IDs.
++Use the in-game editor to change layouts; member paths for engine/mod objects depend on the screen's Flixel object hierarchy. Editor-created elements use stable generated IDs. Existing layout files keep a `.bak` backup when saved.
+--- a/source/backend/CustomGUITabs.hx
++++ b/source/backend/CustomGUITabs.hx
+@@ -109,6 +109,10 @@
+ 				}
+ 			}
+ 			Reflect.setField(tab, 'elements', elements);
++			// Legacy screen-level text is optional. Normalize malformed JSON values
++			// to text so preview / menu construction never calls .length on an object.
++			var rawTabText:Dynamic = Reflect.field(tab, 'text');
++			Reflect.setField(tab, 'text', rawTabText == null ? '' : Std.string(rawTabText));
+ 			clean.push(tab);
+ 		}
+ 		return clean;
+@@ -153,7 +157,8 @@
+ 		var tabIndex:Int = -1;
+ 		for(i in 0...tabs.length)
+ 			if(tabs[i] != null && sameName(Std.string(tabs[i].name), tabName)) { tabIndex = i; break; }
+-		if(tabIndex < 0) return;
++		if(tabIndex < 0)
++			throw 'The GUI screen no longer exists. Refresh the screen library and try again.';
+ 
+ 		var originalTab:Dynamic = tabs[tabIndex];
+ 		var originalElements:Array<Dynamic> = originalTab.elements == null ? [] : cast originalTab.elements;
+--- a/source/backend/GUIEditorState.hx
++++ b/source/backend/GUIEditorState.hx
+@@ -1,410 +1,8 @@
+-package states.editors;
+-
+-import backend.CustomGUITabs;
+-import backend.GUITransformManager;
+-import flixel.FlxG;
+-import flixel.FlxSprite;
+-import flixel.addons.ui.FlxInputText;
+-import flixel.text.FlxText;
+-import flixel.text.FlxText.FlxTextBorderStyle;
+-import flixel.util.FlxColor;
+-import states.CustomGUIState;
++package backend;
+ 
+ /**
+- * In-game GUI screen workspace. This replaces the old single-form screen
+- * manager with a screen library, an element editor, and a direct preview path.
+- * Access this workspace from the developer editor menu (7). Previews open the live editor automatically.
++ * Deprecated compatibility marker. The active in-game GUI Screen Workspace
++ * is implemented in states.editors.GUIEditorState. This old misplaced file
++ * previously duplicated that class declaration and is intentionally inert.
+  */
+-class GUIEditorState extends MusicBeatState
+-{
+-	static inline var SIDEBAR_WIDTH:Int = 310;
+-	static inline var RIGHT_WIDTH:Int = 370;
+-	var screenNameInput:FlxInputText;
+-	var elementNameInput:FlxInputText;
+-	var elementTypeInput:FlxInputText;
+-	var elementValueInput:FlxInputText;
+-	var tabsText:FlxText;
+-	var elementsText:FlxText;
+-	var statusText:FlxText;
+-	var screenRows:Array<FlxText> = [];
+-	var screenRowBgs:Array<FlxSprite> = [];
+-	var screenRowNames:Array<String> = [];
+-	var elementRowBgs:Array<FlxSprite> = [];
+-	var elementRowTexts:Array<FlxText> = [];	
+-	var elementRowData:Array<Dynamic> = [];
+-	var actionButtons:Array<Dynamic> = [];
+-	var selectedScreen:String = '';
+-	var selectedElementOriginalName:String = null;
+-
+-	override function create():Void
+-	{
+-		FlxG.mouse.visible = true;
+-		FlxG.camera.bgColor = 0xFF0B0710;
+-
+-		var bg:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, 0xFF0D0913);
+-		add(bg);
+-		addPanel(0, 0, FlxG.width, 82, 0xFF120B1D);
+-		addPanel(0, 80, FlxG.width, 2, 0xFF8737D8);
+-		addPanel(18, 98, SIDEBAR_WIDTH, FlxG.height - 178, 0xFF191123);
+-		addPanel(SIDEBAR_WIDTH + 34, 98, FlxG.width - SIDEBAR_WIDTH - RIGHT_WIDTH - 58, FlxG.height - 178, 0xFF171020);
+-		addPanel(FlxG.width - RIGHT_WIDTH - 18, 98, RIGHT_WIDTH, FlxG.height - 178, 0xFF191123);
+-		addPanel(0, FlxG.height - 64, FlxG.width, 64, 0xFF120B1D);
+-		addPanel(0, FlxG.height - 64, FlxG.width, 2, 0xFF8737D8);
+-
+-		addText(24, 12, 300, 'PSYCH ENGINE 0.7.3', 20, 0xFFD39BFF, LEFT);
+-		addText(24, 42, 460, 'GUI WORKSPACE  /  SCREENS & ELEMENTS', 13, 0xFFECE4F5, LEFT);
+-		addText(FlxG.width - 350, 24, 320, 'MOD GUI PROJECT', 16, 0xFFFFD66E, RIGHT);
+-
+-		// Screen library.
+-		addText(34, 114, SIDEBAR_WIDTH - 32, 'SCREEN LIBRARY', 17, 0xFFC58BFF, LEFT);
+-		addText(34, 142, SIDEBAR_WIDTH - 32, 'Create and organize selectable mod screens.', 11, 0xFFB8A9C7, LEFT);
+-		addText(34, 174, SIDEBAR_WIDTH - 32, 'SCREEN NAME', 12, 0xFFE6D9F1, LEFT);
+-		screenNameInput = addInput(34, 196, SIDEBAR_WIDTH - 32, 'My Custom Screen');
+-		addActionButton('CREATE / SAVE SCREEN', 34, 232, SIDEBAR_WIDTH - 32, 31, saveScreen, true);
+-		addPanel(34, 278, SIDEBAR_WIDTH - 32, 1, 0xFF49345D);
+-		addText(34, 292, SIDEBAR_WIDTH - 32, 'SAVED SCREENS', 13, 0xFFC58BFF, LEFT);
+-
+-		// Workspace overview / screen contents.
+-		var centerX:Int = SIDEBAR_WIDTH + 52;
+-		var centerW:Int = FlxG.width - SIDEBAR_WIDTH - RIGHT_WIDTH - 94;
+-		addText(centerX + 8, 114, centerW - 16, 'SCREEN OVERVIEW', 17, 0xFFC58BFF, LEFT);
+-		addText(centerX + 8, 142, centerW - 16, 'Choose a screen on the left, then add or edit its elements.', 11, 0xFFB8A9C7, LEFT);
+-		addPanel(centerX + 8, 176, centerW - 16, 2, 0xFF5D3B77);
+-		tabsText = addText(centerX + 24, 198, centerW - 48, 'NO SCREEN SELECTED', 24, FlxColor.WHITE, LEFT);
+-		elementsText = addText(centerX + 24, 250, centerW - 48, 'Create a screen to begin building a custom menu.', 14, 0xFFD3C7DE, LEFT);
+-		addPanel(centerX + 8, 340, centerW - 16, 1, 0xFF49345D);
+-		addText(centerX + 24, 358, centerW - 48, 'SCREEN ELEMENTS', 14, 0xFFFFD66E, LEFT);
+-		addPanel(centerX + 8, FlxG.height - 252, centerW - 16, 1, 0xFF49345D);
+-		addText(centerX + 24, FlxG.height - 234, centerW - 48, 'VISUAL EDITING WORKFLOW', 13, 0xFFC58BFF, LEFT);
+-		addText(centerX + 24, FlxG.height - 208, centerW - 48,
+-			'Open Preview / Visual Edit to run this screen with the live editor. Changes are saved to the active mod; press ESC to leave the visual editor, then ESC again to return here.',
+-			12, 0xFFD3C7DE, LEFT);
+-
+-		// Element inspector.
+-		var rightX:Int = FlxG.width - RIGHT_WIDTH - 2;
+-		var rightW:Int = RIGHT_WIDTH - 32;
+-		addText(rightX, 114, rightW, 'ELEMENT EDITOR', 17, 0xFFC58BFF, LEFT);
+-		addText(rightX, 144, rightW, 'Screen element name', 11, 0xFFE6D9F1, LEFT);
+-		elementNameInput = addInput(rightX, 164, rightW, 'new_element');
+-		addText(rightX, 204, rightW, 'Element type', 11, 0xFFE6D9F1, LEFT);
+-		elementTypeInput = addInput(rightX, 224, rightW, 'text');
+-		addText(rightX, 264, rightW, 'Text, image or atlas asset key', 11, 0xFFE6D9F1, LEFT);
+-		elementValueInput = addInput(rightX, 284, rightW, 'Enter text or asset key');
+-		addActionButton('ADD / UPDATE ELEMENT', rightX, 326, rightW, 31, saveElement, true);
+-		addActionButton('DELETE SELECTED ELEMENT', rightX, 364, rightW, 31, deleteElement, false);
+-		addPanel(rightX, 416, rightW, 1, 0xFF49345D);
+-		addText(rightX, 434, rightW, 'SCREEN ACTIONS', 13, 0xFFC58BFF, LEFT);
+-		addActionButton('OPEN PREVIEW  /  VISUAL EDIT', rightX, 464, rightW, 34, openSelectedScreen, true);
+-		addActionButton('DELETE SCREEN', rightX, 506, rightW, 31, deleteScreen, false);
+-		addText(rightX, 558, rightW, 'Supported element types:\ntext  /  image  /  animated  /  icon\n\nAnimated elements use Sparrow atlases. Icons use Psych Engine HealthIcon support.',
+-			11, 0xFFBDB0C9, LEFT);
+-
+-		statusText = addText(22, FlxG.height - 42, FlxG.width - 44, 'READY  /  Create a screen or select an existing one.', 13, 0xFFFFD66E, LEFT);
+-		refreshLists();
+-		super.create();
+-	}
+-
+-	override function update(elapsed:Float):Void
+-	{
+-		if(hasFocusedInput())
+-		{
+-			if(FlxG.keys.justPressed.ESCAPE) clearFocus();
+-			super.update(elapsed);
+-			return;
+-		}
+-
+-		if(updateActionButtons())
+-		{
+-			super.update(elapsed);
+-			return;
+-		}
+-		if(FlxG.mouse.justPressed)
+-		{
+-			selectScreenFromList();
+-			selectElementFromList();
+-		}
+-		if(controls.BACK || FlxG.keys.justPressed.ESCAPE)
+-			MusicBeatState.switchState(new MasterEditorMenu());
+-		super.update(elapsed);
+-	}
+-
+-	function addPanel(x:Float, y:Float, width:Float, height:Float, color:FlxColor):Void
+-	{
+-		var panel:FlxSprite = new FlxSprite(x, y).makeGraphic(Std.int(width), Std.int(height), color);
+-		panel.scrollFactor.set();
+-		add(panel);
+-	}
+-
+-	function addText(x:Float, y:Float, width:Float, value:String, size:Int, color:FlxColor, alignment:Dynamic):FlxText
+-	{
+-		var text:FlxText = new FlxText(x, y, width, value, size);
+-		text.setFormat(Paths.font('vcr.ttf'), size, color, alignment, FlxTextBorderStyle.OUTLINE, 0xFF08050B);
+-		text.scrollFactor.set();
+-		add(text);
+-		return text;
+-	}
+-
+-	function addInput(x:Float, y:Float, width:Int, value:String):FlxInputText
+-	{
+-		var input:FlxInputText = new FlxInputText(x, y, width, value, 14);
+-		input.scrollFactor.set();
+-		input.background = true;
+-		input.backgroundColor = 0xFF24182F;
+-		input.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, 0xFF68468A);
+-		add(input);
+-		return input;
+-	}
+-
+-	function addActionButton(label:String, x:Float, y:Float, width:Int, height:Int, callback:Void->Void, accent:Bool):Void
+-	{
+-		var bg:FlxSprite = new FlxSprite(x, y).makeGraphic(width, height, accent ? 0xFF59249A : 0xFF2A1B3A);
+-		bg.scrollFactor.set();
+-		add(bg);
+-		var edge:FlxSprite = new FlxSprite(x, y).makeGraphic(width, 2, accent ? 0xFFD49AFF : 0xFF71449B);
+-		edge.scrollFactor.set();
+-		add(edge);
+-		var text:FlxText = new FlxText(x + 5, y + Std.int((height - 16) / 2), width - 10, label, 12);
+-		text.setFormat(Paths.font('vcr.ttf'), 12, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE);
+-		text.scrollFactor.set();
+-		add(text);
+-		actionButtons.push({background: bg, edge: edge, label: text, callback: callback,
+-			normal: accent ? 0xFF59249A : 0xFF2A1B3A, hover: accent ? 0xFF8136D2 : 0xFF49305F});
+-	}
+-
+-	function updateActionButtons():Bool
+-	{
+-		for(button in actionButtons)
+-		{
+-			var hovered:Bool = FlxG.mouse.overlaps(button.background);
+-			button.background.color = hovered ? button.hover : button.normal;
+-			button.edge.color = hovered ? 0xFFFFD66E : 0xFFD49AFF;
+-			button.label.color = hovered ? 0xFFFFF4D5 : FlxColor.WHITE;
+-			if(hovered && FlxG.mouse.justPressed)
+-			{
+-				FlxG.sound.play(Paths.sound('scrollMenu'), 0.25);
+-				var callback:Void->Void = cast button.callback;
+-				callback();
+-				return true;
+-			}
+-		}
+-		return false;
+-	}
+-
+-	function selectScreenFromList():Void
+-	{
+-		for(i in 0...screenRowBgs.length)
+-		{
+-			if(FlxG.mouse.overlaps(screenRowBgs[i]))
+-			{
+-				selectScreen(screenRowNames[i]);
+-				return;
+-			}
+-		}
+-	}
+-
+-	function selectElementFromList():Void
+-	{
+-		for(i in 0...elementRowBgs.length)
+-		{
+-			if(FlxG.mouse.overlaps(elementRowBgs[i]))
+-			{
+-				var element:Dynamic = elementRowData[i];
+-				selectedElementOriginalName = Std.string(element.name);
+-				elementNameInput.text = Std.string(element.name);
+-				elementTypeInput.text = Std.string(element.type);
+-				elementValueInput.text = Std.string(element.value);
+-				statusText.text = 'ELEMENT SELECTED  /  ' + elementNameInput.text;
+-				return;
+-			}
+-		}
+-	}
+-
+-	function selectScreen(name:String):Void
+-	{
+-		selectedScreen = name;
+-		selectedElementOriginalName = null;
+-		elementNameInput.text = 'new_element';
+-		elementTypeInput.text = 'text';
+-		elementValueInput.text = '';
+-		screenNameInput.text = name;
+-		refreshLists();
+-		statusText.text = 'SELECTED  /  ' + name;
+-	}
+-
+-	function saveScreen():Void
+-	{
+-		var name:String = StringTools.trim(screenNameInput.text);
+-		if(name.length == 0)
+-		{
+-			statusText.text = 'Enter a name for the screen.';
+-			return;
+-		}
+-		CustomGUITabs.saveTab(name);
+-		selectedScreen = name;
+-		selectedElementOriginalName = null;
+-		clearFocus();
+-		statusText.text = 'SAVED  /  Screen "' + name + '" is ready for elements.';
+-		refreshLists();
+-	}
+-
+-	function saveElement():Void
+-	{
+-		var screenName:String = StringTools.trim(screenNameInput.text);
+-		var elementName:String = StringTools.trim(elementNameInput.text);
+-		var type:String = StringTools.trim(elementTypeInput.text).toLowerCase();
+-		var value:String = StringTools.trim(elementValueInput.text);
+-		if(screenName.length == 0 || CustomGUITabs.find(screenName) == null)
+-		{
+-			statusText.text = 'CREATE OR SELECT A SCREEN FIRST.';
+-			return;
+-		}
+-		if(elementName.length == 0 || value.length == 0)
+-		{
+-			statusText.text = 'Enter an element name and its content or asset key.';
+-			return;
+-		}
+-		if(type != 'text' && type != 'image' && type != 'animated' && type != 'icon')
+-		{
+-			statusText.text = 'TYPE MUST BE: text, image, animated OR icon.';
+-			return;
+-		}
+-		var selectedTab:Dynamic = CustomGUITabs.find(screenName);
+-		if(selectedTab != null && selectedTab.elements != null)
+-		{
+-			var existingElements:Array<Dynamic> = cast selectedTab.elements;
+-			for(existing in existingElements)
+-			{
+-				if(existing.name == elementName && selectedElementOriginalName != null && existing.name != selectedElementOriginalName)
+-				{
+-					statusText.text = 'That element name is already in use on this screen.';
+-					return;
+-				}
+-			}
+-		}
+-		CustomGUITabs.saveElement(screenName, elementName, type, value, selectedElementOriginalName);
+-		selectedScreen = screenName;
+-		selectedElementOriginalName = elementName;
+-		clearFocus();
+-		statusText.text = 'SAVED  /  ' + elementName + ' (' + type + ')';
+-		refreshLists();
+-	}
+-
+-	function deleteScreen():Void
+-	{
+-		var name:String = StringTools.trim(screenNameInput.text);
+-		if(!CustomGUITabs.deleteTab(name))
+-		{
+-			statusText.text = 'No screen named "' + name + '" was found.';
+-			return;
+-		}
+-		if(selectedScreen == name) selectedScreen = '';
+-		selectedElementOriginalName = null;
+-		clearFocus();
+-		statusText.text = 'DELETED  /  Screen "' + name + '"';
+-		refreshLists();
+-	}
+-
+-	function deleteElement():Void
+-	{
+-		var screenName:String = StringTools.trim(screenNameInput.text);
+-		var elementName:String = selectedElementOriginalName == null ? StringTools.trim(elementNameInput.text) : selectedElementOriginalName;
+-		if(!CustomGUITabs.deleteElement(screenName, elementName))
+-		{
+-			statusText.text = 'No element named "' + elementName + '" was found.';
+-			return;
+-		}
+-		elementValueInput.text = '';
+-		selectedElementOriginalName = null;
+-		clearFocus();
+-		statusText.text = 'DELETED  /  Element "' + elementName + '"';
+-		refreshLists();
+-	}
+-
+-	function openSelectedScreen():Void
+-	{
+-		var name:String = StringTools.trim(screenNameInput.text);
+-		if(name.length == 0 || CustomGUITabs.find(name) == null)
+-		{
+-			statusText.text = 'Create or select a screen before opening its preview.';
+-			return;
+-		}
+-		FlxG.sound.play(Paths.sound('confirmMenu'));
+-		GUITransformManager.pendingEditorOpen = true;
+-		MusicBeatState.switchState(new CustomGUIState(name, true));
+-	}
+-
+-	function refreshLists():Void
+-	{
+-		for(row in screenRows) remove(row, true);
+-		for(bg in screenRowBgs) remove(bg, true);
+-		for(row in elementRowTexts) remove(row, true);
+-		for(bg in elementRowBgs) remove(bg, true);
+-		screenRows = [];
+-		screenRowBgs = [];
+-		screenRowNames = [];
+-		elementRowTexts = [];
+-		elementRowBgs = [];
+-		elementRowData = [];
+-		var all:Array<Dynamic> = CustomGUITabs.getAll();
+-		var y:Int = 330;
+-		for(tab in all)
+-		{
+-			var name:String = Std.string(tab.name);
+-			var count:Int = tab.elements == null ? 0 : (cast tab.elements:Array<Dynamic>).length;
+-			var bg:FlxSprite = new FlxSprite(32, y).makeGraphic(SIDEBAR_WIDTH - 28, 30, name == selectedScreen ? 0xFF4B246B : 0xFF24182F);
+-			bg.scrollFactor.set();
+-			add(bg);
+-			var row:FlxText = addText(44, y + 7, SIDEBAR_WIDTH - 52, name + '   /   ' + count + ' ELEMENTS', 11,
+-				name == selectedScreen ? 0xFFFFE1A0 : 0xFFECE5F3, LEFT);
+-			screenRowBgs.push(bg);
+-			screenRows.push(row);
+-			screenRowNames.push(name);
+-			y += 36;
+-			if(y > FlxG.height - 96) break;
+-		}
+-		if(all.length == 0)
+-			screenRows.push(addText(42, 338, SIDEBAR_WIDTH - 48, 'No screens yet.\nCreate your first screen above.', 12, 0xFFBDB0C9, LEFT));
+-
+-		var selected:Dynamic = CustomGUITabs.find(StringTools.trim(screenNameInput.text));
+-		if(selected == null)
+-		{
+-			tabsText.text = 'NO SCREEN SELECTED';
+-			elementsText.text = 'Create a screen to begin building a custom menu.';
+-		}
+-		else
+-		{
+-			var elements:Array<Dynamic> = selected.elements == null ? [] : cast selected.elements;
+-			tabsText.text = selected.name;
+-			elementsText.text = elements.length + ' ELEMENTS  /  Select an element below to edit its name, type or content.';
+-			var rowY:Int = 392;
+-			var centerLeft:Int = SIDEBAR_WIDTH + 60;
+-			var centerListWidth:Int = FlxG.width - SIDEBAR_WIDTH - RIGHT_WIDTH - 110;
+-			for(element in elements)
+-			{
+-				var rowBg:FlxSprite = new FlxSprite(centerLeft, rowY).makeGraphic(centerListWidth, 25, 0xFF24182F);
+-				rowBg.scrollFactor.set();
+-				add(rowBg);
+-				var rowText:FlxText = addText(centerLeft + 10, rowY + 5, centerListWidth - 20,
+-					Std.string(element.name) + '    [' + Std.string(element.type).toUpperCase() + ']    ' + Std.string(element.value), 11, 0xFFECE5F3, LEFT);
+-				elementRowBgs.push(rowBg);
+-				elementRowTexts.push(rowText);
+-				elementRowData.push(element);
+-				rowY += 30;
+-				if(rowY > FlxG.height - 280) break;
+-			}
+-		}
+-	}
+-
+-	function hasFocusedInput():Bool
+-	{
+-		return screenNameInput.hasFocus || elementNameInput.hasFocus || elementTypeInput.hasFocus || elementValueInput.hasFocus;
+-	}
+-
+-	function clearFocus():Void
+-	{
+-		screenNameInput.hasFocus = false;
+-		elementNameInput.hasFocus = false;
+-		elementTypeInput.hasFocus = false;
+-		elementValueInput.hasFocus = false;
+-	}
+-}
++class GUIEditorState {}
+--- a/source/backend/GUITransformManager.hx
++++ b/source/backend/GUITransformManager.hx
+@@ -1,6 +1,7 @@
+ package backend;
+ 
+ import flixel.FlxBasic;
++import flixel.FlxCamera;
+ import flixel.FlxG;
+ import flixel.FlxSprite;
+ import flixel.text.FlxText;
+@@ -18,6 +19,8 @@
+ class GUITransformManager
+ {
+ 	public static var editorOpen:Bool = false;
++	/** Error from the most recent element asset creation; null means success. */
++	public static var lastAssetError:String = null;
+ 	/** Set by the developer menu; consumed by the destination state's update after its transition. */
+ 	public static var pendingEditorOpen:Bool = false;
+ 	static var layoutsByScreen:Map<String, Dynamic> = new Map<String, Dynamic>();
+@@ -40,9 +43,23 @@
+ 		var stableNames:ObjectMap<FlxSprite, String> = stableNamesByContainer.get(state);
+ 		for(i in 0...state.members.length)
+ 			collectBasic(state.members[i], Std.string(i), result, stableNames);
++		// Stable names are supplied by several game states and mods. A duplicate
++		// name must not collapse two different sprites onto one layout entry or
++		// make the hierarchy select a different object than the clicked row.
++		var pathCounts:Map<String, Int> = new Map<String, Int>();
+ 		var targets:Map<String, FlxSprite> = new Map<String, FlxSprite>();
+ 		for(target in result)
++		{
++			var basePath:String = Std.string(target.path);
++			var count:Int = pathCounts.exists(basePath) ? pathCounts.get(basePath) : 0;
++			pathCounts.set(basePath, count + 1);
++			if(count > 0)
++			{
++				target.path = basePath + '#duplicate:' + count;
++				trace('GUI Editor found duplicate stable object name "$basePath"; using a unique hierarchy path.');
++			}
+ 			targets.set(target.path, target.sprite);
++		}
+ 		targetsByContainer.set(state, targets);
+ 		return result;
+ 	}
+@@ -75,8 +92,19 @@
+ 		else if(Std.isOfType(basic, FlxSprite))
+ 		{
+ 			var sprite:FlxSprite = cast basic;
++			// Editor-only controls in a preview substate are interaction chrome,
++			// not part of the user's saved screen layout or selectable layer tree.
++			if(Reflect.field(sprite, 'guiEditorIgnore') == true)
++				return;
++			// Test the FlxGraphic before reading frame/size data. Some mods can
++			// destroy a graphic while retaining its sprite in the state group.
++			var graphic:Dynamic = Reflect.field(sprite, 'graphic');
++			if(graphic == null || Reflect.field(graphic, 'isDestroyed') == true)
++			{
++				trace('GUI Editor skipped an object with a missing or destroyed graphic at ' + path);
++				return;
++			}
+ 			// Empty UI wrappers and not-yet-loaded sprites cannot be selected or drawn.
+-			// Filtering them here avoids false 0x0 layers and null-frame draw calls.
+ 			if(sprite.frame == null || sprite.width <= 0 || sprite.height <= 0)
+ 				return;
+ 			var name:String = stableNames == null ? null : stableNames.get(sprite);
+@@ -126,8 +154,10 @@
+ 		if(stableName != null && StringTools.startsWith(stableName, 'main-menu:'))
+ 		{
+ 			var menuName:String = stableName.substr('main-menu:'.length);
++			var isCustomText:Bool = StringTools.startsWith(menuName, 'custom:');
++			if(isCustomText) menuName = menuName.substr('custom:'.length);
+ 			menuName = StringTools.replace(menuName, '_', ' ').toUpperCase();
+-			return menuName + ' [ANIMATED]';
++			return menuName + (isCustomText ? ' [TEXT]' : ' [ANIMATED]');
+ 		}
+ 
+ 		var label:String = kind + (detail.length > 0 ? ': ' + detail : '');
+@@ -218,17 +248,21 @@
+ 
+ 	public static function deleteElement(state:FlxGroup, path:String):Bool
+ 	{
++		if(state == null || path == null || path.length == 0) return false;
+ 		var data:Dynamic = loadScreen(state);
+-		if(!Reflect.hasField(data, path))
+-			return false;
+ 		var layout:Dynamic = Reflect.field(data, path);
++		if(layout == null || Type.typeof(layout) != TObject)
++			layout = {x: 0.0, y: 0.0, scale: 1.0, scaleX: 1.0, scaleY: 1.0, alpha: 1.0, rotation: 0.0};
+ 		var targets:Map<String, FlxSprite> = targetsByContainer.get(state);
+ 		var sprite:FlxSprite = targets == null ? null : targets.get(path);
+ 		if(Reflect.field(layout, 'created') == null)
+ 		{
++			// Most game sprites have never been edited, so they have no persisted
++			// layout record yet. Deleting one must create a visibility override.
++			// Do not write sprite.visible directly: apply() owns the baseline/output
++			// bookkeeping so undo can restore the original visibility correctly.
+ 			Reflect.setField(layout, 'visible', false);
+-			if(sprite != null)
+-				sprite.visible = false;
++			Reflect.setField(data, path, layout);
+ 			return true;
+ 		}
+ 		if(sprite != null)
+@@ -258,17 +292,25 @@
+ 		var targets:Map<String, FlxSprite> = targetsByContainer.get(state);
+ 		if(targets != null)
+ 		{
++			// Do not mutate the map while iterating its key iterator. More importantly,
++			// remove the stale path entry as well as the sprite from the group. Otherwise
++			// undo sees a non-null target and never recreates the deleted GUI element.
++			var removedPaths:Array<String> = [];
+ 			for(path in targets.keys())
+-			{
+ 				if(StringTools.startsWith(path, 'created:') && !Reflect.hasField(data, path))
+-				{
+-					var removed:FlxSprite = targets.get(path);
++					removedPaths.push(path);
++			for(path in removedPaths)
++			{
++				var removed:FlxSprite = targets.get(path);
++				if(removed != null)
++				{
+ 					state.remove(removed, true);
+ 					var applied:ObjectMap<FlxSprite, AppliedGUITransform> = appliedByContainer.get(state);
+ 					if(applied != null) applied.remove(removed);
+ 					var names:ObjectMap<FlxSprite, String> = stableNamesByContainer.get(state);
+ 					if(names != null) names.remove(removed);
+ 				}
++				targets.remove(path);
+ 			}
+ 		}
+ 		layoutsByScreen.set(screenId(state), data);
+@@ -284,6 +326,7 @@
+ 	/** Create a render-safe GUI element. Missing images / atlases become a visible placeholder. */
+ 	public static function createVisualElement(kind:String, value:String):FlxSprite
+ 	{
++		lastAssetError = null;
+ 		try
+ 		{
+ 			var sprite:FlxSprite = makeElementUnsafe(kind, value);
+@@ -293,7 +336,8 @@
+ 		}
+ 		catch(error:Dynamic)
+ 		{
+-			trace('GUI Editor could not load ' + kind + ' asset ' + value + ': ' + Std.string(error));
++			lastAssetError = 'Could not load ' + kind + ' asset "' + value + '": ' + Std.string(error);
++			trace('GUI Editor ' + lastAssetError);
+ 			return new FlxSprite().makeGraphic(64, 64, 0xFFFF00FF);
+ 		}
+ 	}
+@@ -391,20 +435,39 @@
+ 		return bounds == null ? 1 : readNumber(bounds, 'scale', 1);
+ 	}
+ 
+-	public static function previewToLogicalX(state:FlxGroup, value:Float, scrollFactor:Float = 1):Float
++	/** Camera used to render a target sprite. Most Psych Engine UI uses FlxG.camera,
++	 * but modded screens may assign a dedicated camera to individual elements. */
++	public static function getSpriteCamera(sprite:FlxSprite):FlxCamera
++	{
++		if(sprite == null) return null;
++		var assigned:Array<FlxCamera> = sprite.cameras;
++		// A null camera list means the object uses Flixel's default camera set.
++		// An explicitly assigned empty / disabled list means it is not rendered;
++		// do not pretend it belongs to the main camera or draw a false selection.
++		if(assigned == null) return FlxG.camera;
++		for(camera in assigned)
++			if(camera != null && camera.exists && camera.visible) return camera;
++		return null;
++	}
++
++	public static function previewToLogicalX(state:FlxGroup, value:Float, scrollFactor:Float = 1, camera:FlxCamera = null):Float
+ 	{
+ 		var bounds:Dynamic = state == null ? null : previewBoundsByContainer.get(state);
+ 		if(bounds == null) return value;
+-		var cameraScroll:Float = FlxG.camera == null ? 0 : FlxG.camera.scroll.x * scrollFactor;
+-		return (value - cameraScroll - readNumber(bounds, 'x', 0)) / getPreviewScale(state) + cameraScroll;
+-	}
+-
+-	public static function previewToLogicalY(state:FlxGroup, value:Float, scrollFactor:Float = 1):Float
++		if(camera == null) camera = FlxG.camera;
++		var zoom:Float = camera == null || camera.zoom <= 0 ? 1 : camera.zoom;
++		var cameraScroll:Float = camera == null ? 0 : camera.scroll.x * scrollFactor;
++		return (value - cameraScroll - readNumber(bounds, 'x', 0) / zoom) / getPreviewScale(state) + cameraScroll;
++	}
++
++	public static function previewToLogicalY(state:FlxGroup, value:Float, scrollFactor:Float = 1, camera:FlxCamera = null):Float
+ 	{
+ 		var bounds:Dynamic = state == null ? null : previewBoundsByContainer.get(state);
+ 		if(bounds == null) return value;
+-		var cameraScroll:Float = FlxG.camera == null ? 0 : FlxG.camera.scroll.y * scrollFactor;
+-		return (value - cameraScroll - readNumber(bounds, 'y', 0)) / getPreviewScale(state) + cameraScroll;
++		if(camera == null) camera = FlxG.camera;
++		var zoom:Float = camera == null || camera.zoom <= 0 ? 1 : camera.zoom;
++		var cameraScroll:Float = camera == null ? 0 : camera.scroll.y * scrollFactor;
++		return (value - cameraScroll - readNumber(bounds, 'y', 0) / zoom) / getPreviewScale(state) + cameraScroll;
+ 	}
+ 
+ 	/** Remove a custom screen's persisted layout when that screen is deleted. */
+@@ -500,7 +563,12 @@
+ 				}
+ 			}
+ 			if(cleanupFailed)
+-				throw 'One or more saved GUI layout files could not be removed. The screen was deleted, but its old layout may remain on disk.';
++			{
++				// The screen record has already been deleted. Never leave its old
++				// layout in memory, where recreating the same screen name would reuse it.
++				layoutsByScreen.set(id, {});
++				throw 'The screen was deleted, but one or more old layout files could not be removed. Its old layout has been cleared for this session; remove the remaining files from data/gui/layouts if you recreate this screen after restarting.';
++			}
+ 			layoutsByScreen.remove(id);
+ 			return;
+ 		}
+@@ -544,7 +612,8 @@
+ 			throw 'Game preferences are not available to save GUI layouts.';
+ 		var previous:Dynamic = FlxG.save.data.guiElementLayouts;
+ 		var updated:Dynamic = previous != null && Type.typeof(previous) == TObject ? Reflect.copy(previous) : {};
+-		Reflect.setField(updated, id, data);
++		// Persist a detached copy; the editor's cached object remains an unsaved draft.
++		Reflect.setField(updated, id, cloneLayoutData(data));
+ 		FlxG.save.data.guiElementLayouts = updated;
+ 		try
+ 		{
+@@ -608,6 +677,19 @@
+ 		{
+ 			var sprite:FlxSprite = targets.get(path);
+ 			if(sprite == null) continue;
++			var graphic:Dynamic = Reflect.field(sprite, 'graphic');
++			if(graphic == null || Reflect.field(graphic, 'isDestroyed') == true)
++			{
++				// A mod can destroy/unload the graphic while its sprite remains in
++				// the group. Drop stale bookkeeping instead of reading invalid frame,
++				// camera or text metrics on every frame.
++				var appliedStale:AppliedGUITransform = applied.get(sprite);
++				if(appliedStale != null) applied.remove(sprite);
++				targets.remove(path);
++				var stableNames:ObjectMap<FlxSprite, String> = stableNamesByContainer.get(state);
++				if(stableNames != null) stableNames.remove(sprite);
++				continue;
++			}
+ 			var layout:Dynamic = Reflect.field(data, path);
+ 			var previous:AppliedGUITransform = applied.get(sprite);
+ 			if(layout == null && preview == null)
+@@ -643,8 +725,10 @@
+ 			if(textSprite != null && previous != null && textSprite.text == previous.outputText)
+ 				baseText = previous.baseText;
+ 			var outputText:String = textSprite == null ? null : (textOverride == null ? baseText : Std.string(textOverride));
+-			var cameraScrollX:Float = FlxG.camera == null ? 0 : FlxG.camera.scroll.x * sprite.scrollFactor.x;
+-			var cameraScrollY:Float = FlxG.camera == null ? 0 : FlxG.camera.scroll.y * sprite.scrollFactor.y;
++			var spriteCamera:FlxCamera = getSpriteCamera(sprite);
++			var cameraZoom:Float = spriteCamera == null || spriteCamera.zoom <= 0 ? 1 : spriteCamera.zoom;
++			var cameraScrollX:Float = spriteCamera == null ? 0 : spriteCamera.scroll.x * sprite.scrollFactor.x;
++			var cameraScrollY:Float = spriteCamera == null ? 0 : spriteCamera.scroll.y * sprite.scrollFactor.y;
+ 			var appliedTransform:AppliedGUITransform = new AppliedGUITransform(sprite, baseX, baseY, baseText);
+ 			if(previous != null && textSprite != null)
+ 			{
+@@ -663,8 +747,8 @@
+ 			appliedTransform.baseVisible = baseVisible;
+ 			// Preserve the same camera-space anchor while fitting both screen-fixed
+ 			// and world-scrolled sprites into the preview canvas.
+-			appliedTransform.outputX = previewX + (baseX + offsetX - cameraScrollX) * previewScale + cameraScrollX;
+-			appliedTransform.outputY = previewY + (baseY + offsetY - cameraScrollY) * previewScale + cameraScrollY;
++			appliedTransform.outputX = cameraScrollX + previewX / cameraZoom + (baseX + offsetX - cameraScrollX) * previewScale;
++			appliedTransform.outputY = cameraScrollY + previewY / cameraZoom + (baseY + offsetY - cameraScrollY) * previewScale;
+ 			appliedTransform.outputScaleX = baseScaleX * scaleX * previewScale;
+ 			appliedTransform.outputScaleY = baseScaleY * scaleY * previewScale;
+ 			appliedTransform.outputAlpha = baseAlpha * alpha;
+@@ -673,24 +757,34 @@
+ 			appliedTransform.outputText = outputText;
+ 			if(textSprite != null && textSprite.text != outputText)
+ 				textSprite.text = outputText;
+-			if(textSprite != null && appliedTransform.baseFont != null)
+-			{
+-				textSprite.setFormat(appliedTransform.baseFont, appliedTransform.baseTextSize, appliedTransform.baseTextColor,
+-					appliedTransform.baseAlignment, appliedTransform.baseBorderStyle, appliedTransform.baseBorderColor);
+-				textSprite.borderSize = appliedTransform.baseBorderSize;
+-			}
+-			if(textSprite != null && (Reflect.field(layout, 'textSize') != null || Reflect.field(layout, 'textColor') != null
+-				|| Reflect.field(layout, 'outlineColor') != null || Reflect.field(layout, 'outlineSize') != null
+-				|| Reflect.field(layout, 'textAlignment') != null))
+-			{
+-				var textSize:Int = Std.int(readNumber(layout, 'textSize', textSprite.size));
+-				var textColor:FlxColor = cast (Reflect.field(layout, 'textColor') == null ? textSprite.color : Reflect.field(layout, 'textColor'));
+-				var outlineColor:FlxColor = cast (Reflect.field(layout, 'outlineColor') == null ? FlxColor.BLACK : Reflect.field(layout, 'outlineColor'));
+-				var outlineSize:Float = readNumber(layout, 'outlineSize', 2);
+-				var alignment:Dynamic = Reflect.field(layout, 'textAlignment');
+-				if(alignment == null) alignment = CENTER;
+-				textSprite.setFormat(Paths.font('vcr.ttf'), textSize, textColor, alignment, FlxTextBorderStyle.OUTLINE, outlineColor);
+-				textSprite.borderSize = outlineSize;
++			if(textSprite != null)
++			{
++				// Keep the original font and border behavior unless the saved layout
++				// explicitly overrides a property. The previous implementation forced
++				// every edited FlxText into VCR + OUTLINE, even when only alignment or
++				// color was changed, and rebuilt its bitmap on every state update.
++				var desiredFont:String = appliedTransform.baseFont == null ? textSprite.font : appliedTransform.baseFont;
++				var desiredSize:Int = Reflect.field(layout, 'textSize') == null
++					? appliedTransform.baseTextSize : Std.int(readNumber(layout, 'textSize', appliedTransform.baseTextSize));
++				var desiredColor:FlxColor = cast (Reflect.field(layout, 'textColor') == null
++					? appliedTransform.baseTextColor : Reflect.field(layout, 'textColor'));
++				var desiredBorderColor:FlxColor = cast (Reflect.field(layout, 'outlineColor') == null
++					? appliedTransform.baseBorderColor : Reflect.field(layout, 'outlineColor'));
++				var desiredBorderSize:Float = Reflect.field(layout, 'outlineSize') == null
++					? appliedTransform.baseBorderSize : readNumber(layout, 'outlineSize', appliedTransform.baseBorderSize);
++				var desiredAlignment:Dynamic = Reflect.field(layout, 'textAlignment') == null
++					? appliedTransform.baseAlignment : Reflect.field(layout, 'textAlignment');
++				var hasOutlineOverride:Bool = Reflect.field(layout, 'outlineColor') != null || Reflect.field(layout, 'outlineSize') != null;
++				var desiredBorderStyle:FlxTextBorderStyle = hasOutlineOverride
++					? FlxTextBorderStyle.OUTLINE : appliedTransform.baseBorderStyle;
++				if(desiredFont != null && (textSprite.font != desiredFont || textSprite.size != desiredSize
++					|| textSprite.color != desiredColor || textSprite.borderColor != desiredBorderColor
++					|| textSprite.borderSize != desiredBorderSize || textSprite.alignment != desiredAlignment
++					|| textSprite.borderStyle != desiredBorderStyle))
++				{
++					textSprite.setFormat(desiredFont, desiredSize, desiredColor, desiredAlignment, desiredBorderStyle, desiredBorderColor);
++					textSprite.borderSize = desiredBorderSize;
++				}
+ 			}
+ 			sprite.setPosition(appliedTransform.outputX, appliedTransform.outputY);
+ 			sprite.scale.set(appliedTransform.outputScaleX, appliedTransform.outputScaleY);
+@@ -731,6 +825,21 @@
+ 		previewBoundsByContainer.remove(state);
+ 	}
+ 
++	/** Clone preference-backed JSON records so unsaved editor mutations never
++	 * alias the live FlxSave object. These records are JSON data by contract. */
++	static function cloneLayoutData(source:Dynamic):Dynamic
++	{
++		if(source == null) return {};
++		try
++		{
++			return haxe.Json.parse(haxe.Json.stringify(source));
++		}
++		catch(error:Dynamic)
++		{
++			throw 'Could not copy GUI layout data safely: ' + Std.string(error);
++		}
++	}
++
+ 	static function loadScreen(state:FlxGroup):Dynamic
+ 	{
+ 		var id:String = screenId(state);
+@@ -754,8 +863,10 @@
+ 				try
+ 				{
+ 					var parsed:Dynamic = haxe.Json.parse(File.getContent(candidate));
+-					if(parsed == null || Type.typeof(parsed) != TObject || !hasValidLayoutEntryShape(parsed))
+-						throw 'GUI layout root or entry schema is invalid.';
++					if(parsed == null || Type.typeof(parsed) != TObject)
++						throw 'GUI layout root schema is invalid.';
++					// A single malformed entry should not discard every valid layout
++					// record in the file. sanitizeLayoutData() removes bad entries below.
+ 					data = parsed;
+ 					if(candidate != file)
+ 					{
+@@ -783,22 +894,13 @@
+ 		#end
+ 		{
+ 			var saved:Dynamic = FlxG.save == null || FlxG.save.data == null ? null : FlxG.save.data.guiElementLayouts;
+-			data = saved == null || Type.typeof(saved) != TObject ? null : Reflect.field(saved, id);
++			var savedRecord:Dynamic = saved == null || Type.typeof(saved) != TObject ? null : Reflect.field(saved, id);
++			// Never let workspace edits mutate FlxSave.data before the user presses Save.
++			data = savedRecord == null ? null : cloneLayoutData(savedRecord);
+ 		}
+ 		data = sanitizeLayoutData(data);
+ 		layoutsByScreen.set(id, data);
+ 		return data;
+-	}
+-
+-	static function hasValidLayoutEntryShape(source:Dynamic):Bool
+-	{
+-		if(source == null || Type.typeof(source) != TObject) return false;
+-		for(path in Reflect.fields(source))
+-		{
+-			var entry:Dynamic = Reflect.field(source, path);
+-			if(entry == null || Type.typeof(entry) != TObject) return false;
+-		}
+-		return true;
+ 	}
+ 
+ 	/** Normalize external / user-edited layout JSON before any transform is applied. */
+@@ -907,6 +1009,12 @@
+ 	static function layoutKey(state:FlxGroup):String
+ 	{
+ 		var className:String = Type.getClassName(Type.getClass(state));
++		// Preview substates share the saved layout namespace with the normal
++		// custom-screen state so edits made in the integrated editor also appear
++		// when the screen is opened from the game's custom-screen menu.
++		var customClass:Dynamic = Reflect.field(state, 'guiLayoutClass');
++		if(customClass != null && Std.string(customClass).length > 0)
++			className = Std.string(customClass);
+ 		var customId:Dynamic = Reflect.field(state, 'guiLayoutId');
+ 		if(customId != null && Std.string(customId).length > 0)
+ 			className += '__' + Std.string(customId);
+--- a/source/backend/MusicBeatState.hx
++++ b/source/backend/MusicBeatState.hx
+@@ -75,7 +75,7 @@
+ 		}
+ 
+ 		if(FlxG.save.data != null) FlxG.save.data.fullscreen = FlxG.fullscreen;
+-		
++
+ 		stagesFunc(function(stage:BaseStage) {
+ 			stage.update(elapsed);
+ 		});
+@@ -102,12 +102,34 @@
+ 		persistentUpdate = false;
+ 		persistentDraw = true;
+ 		FlxG.mouse.visible = true;
+-		openSubState(new GUIEditorSubState(this, function()
+-		{
++		var restored:Bool = false;
++		var restoreParentState:Void->Void = function()
++		{
++			if(restored) return;
++			restored = true;
+ 			persistentUpdate = wasPersistentUpdate;
+ 			persistentDraw = wasPersistentDraw;
+ 			FlxG.mouse.visible = wasMouseVisible;
+-		}));
++		};
++		try
++		{
++			openSubState(new GUIEditorSubState(this, restoreParentState));
++		}
++		catch(error:Dynamic)
++		{
++			try
++			{
++				if(subState != null) closeSubState();
++			}
++			catch(closeError:Dynamic)
++			{
++				trace('GUI Editor substate cleanup failed: ' + Std.string(closeError));
++			}
++			restoreParentState();
++			GUITransformManager.editorOpen = false;
++			GUITransformManager.pendingEditorOpen = false;
++			trace('Could not open GUI Editor: ' + Std.string(error));
++		}
+ 	}
+ 
+ 	private function updateSection():Void
+@@ -135,7 +157,7 @@
+ 			{
+ 				stepsToDo += Math.round(getBeatsOnSection() * 4);
+ 				if(stepsToDo > curStep) break;
+-				
++
+ 				curSection++;
+ 			}
+ 		}
+--- a/source/backend/MusicBeatSubstate.hx
++++ b/source/backend/MusicBeatSubstate.hx
+@@ -9,6 +9,9 @@
+ 	{
+ 		super();
+ 	}
++
++	/** Set false for editor chrome that must not be treated as game-screen GUI. */
++	public var guiTransformUpdatesEnabled:Bool = true;
+ 
+ 	private var curSection:Int = 0;
+ 	private var stepsToDo:Int = 0;
+@@ -50,7 +53,8 @@
+ 		}
+ 
+ 		super.update(elapsed);
+-		GUITransformManager.apply(this);
++		if(guiTransformUpdatesEnabled)
++			GUITransformManager.apply(this);
+ 	}
+ 
+ 	override function destroy():Void
+@@ -85,7 +89,7 @@
+ 			{
+ 				stepsToDo += Math.round(getBeatsOnSection() * 4);
+ 				if(stepsToDo > curStep) break;
+-				
++
+ 				curSection++;
+ 			}
+ 		}
+@@ -118,12 +122,12 @@
+ 	{
+ 		//do literally nothing dumbass
+ 	}
+-	
++
+ 	public function sectionHit():Void
+ 	{
+ 		//yep, you guessed it, nothing again, dumbass
+ 	}
+-	
++
+ 	function getBeatsOnSection()
+ 	{
+ 		var val:Null<Float> = 4;
+--- a/source/flixel/addons/ui/FlxInputText.hx
++++ b/source/flixel/addons/ui/FlxInputText.hx
+@@ -5,7 +5,9 @@
+ import flash.events.KeyboardEvent;
+ import flash.geom.Rectangle;
+ import flixel.addons.ui.FlxUI.NamedString;
++import flixel.FlxCamera;
+ import flixel.math.FlxRect;
++import flixel.math.FlxPoint;
+ import flixel.util.FlxDestroyUtil;
+ 
+ /**
+@@ -20,7 +22,7 @@
+  * Copyright (c) 2009 Martín Sebastián Wain
+  * License: Creative Commons Attribution 3.0 United States
+  * @link http://creativecommons.org/licenses/by/3.0/us/
+- * 
++ *
+  */
+ class FlxInputText extends FlxText
+ {
+@@ -320,7 +322,7 @@
+ 		}
+ 		#end
+ 	}
+-	
++
+ 
+ 	/**
+ 	 * Handles keypresses generated on the stage.
+@@ -500,8 +502,18 @@
+ 	private function getCaretIndex():Int
+ 	{
+ 		#if FLX_MOUSE
+-		var hit = FlxPoint.get(FlxG.mouse.x - x, FlxG.mouse.y - y);
+-		return getCharIndexAtPoint(hit.x, hit.y);
++		// FlxG.mouse.x/y are world coordinates on the default camera. Input fields
++		// are positioned in camera screen space, so compare both positions in the
++		// same camera-relative space (including scrollFactor and zoom).
++		var inputCamera:FlxCamera = camera == null ? FlxG.camera : camera;
++		var pointer:FlxPoint = FlxG.mouse.getScreenPosition(inputCamera);
++		var fieldPosition:FlxPoint = getScreenPosition(null, inputCamera);
++		var hit:FlxPoint = FlxPoint.get(pointer.x - fieldPosition.x, pointer.y - fieldPosition.y);
++		pointer.putWeak();
++		fieldPosition.putWeak();
++		var caretIndex:Int = getCharIndexAtPoint(hit.x, hit.y);
++		hit.putWeak();
++		return caretIndex;
+ 		#else
+ 		return 0;
+ 		#end
+--- a/source/states/CustomGUIState.hx
++++ b/source/states/CustomGUIState.hx
+@@ -2,23 +2,19 @@
+ 
+ import backend.CustomGUITabs;
+ import backend.GUITransformManager;
+-import states.MainMenuState;
+-import states.editors.GUIEditorState;
+ 
+ class CustomGUIState extends MusicBeatState
+ {
+ 	public var tabName:String;
+ 	public var guiLayoutId:String;
+-	var returnToWorkspace:Bool = false;
+ 	var tab:Dynamic;
+ 	var title:FlxText;
+ 
+-	public function new(tabName:String, returnToWorkspace:Bool = false)
++	public function new(tabName:String)
+ 	{
+ 		super();
+ 		var resolvedTab:Dynamic = CustomGUITabs.find(tabName);
+ 		this.tabName = resolvedTab == null ? tabName : Std.string(resolvedTab.name);
+-		this.returnToWorkspace = returnToWorkspace;
+ 		guiLayoutId = this.tabName;
+ 	}
+ 
+@@ -27,7 +23,6 @@
+ 		tab = CustomGUITabs.find(tabName);
+ 		if(tab == null)
+ 		{
+-			GUITransformManager.pendingEditorOpen = false;
+ 			MusicBeatState.switchState(new MainMenuState());
+ 			return;
+ 		}
+@@ -36,9 +31,10 @@
+ 		var customBackground:Dynamic = null;
+ 		for(element in elements)
+ 		{
+-			var elementType:String = Std.string(element.type).toLowerCase();
++			if(element == null) continue;
++			var elementType:String = Std.string(Reflect.field(element, 'type')).toLowerCase();
+ 			if((elementType == 'image' || elementType == 'animated')
+-				&& StringTools.trim(Std.string(element.name)).toLowerCase() == 'background')
++				&& StringTools.trim(Std.string(Reflect.field(element, 'name'))).toLowerCase() == 'background')
+ 			{
+ 				customBackground = element;
+ 				break;
+@@ -56,7 +52,8 @@
+ 		}
+ 		else
+ 		{
+-			bg = createVisualElement(Std.string(customBackground.type).toLowerCase(), Std.string(customBackground.value));
++			var backgroundValue:Dynamic = Reflect.field(customBackground, 'value');
++			bg = createVisualElement(Std.string(Reflect.field(customBackground, 'type')).toLowerCase(), backgroundValue == null ? '' : Std.string(backgroundValue));
+ 			GUITransformManager.setStableName(this, bg, 'custom-background');
+ 		}
+ 		bg.setGraphicSize(FlxG.width, FlxG.height);
+@@ -74,13 +71,14 @@
+ 			var y:Float = 220;
+ 			for(element in elements)
+ 			{
+-				var elementType:String = Std.string(element.type).toLowerCase();
+-				if((elementType == 'image' || elementType == 'animated') && StringTools.trim(Std.string(element.name)).toLowerCase() == 'background')
++				if(element == null) continue;
++				var elementType:String = Std.string(Reflect.field(element, 'type')).toLowerCase();
++				if((elementType == 'image' || elementType == 'animated') && StringTools.trim(Std.string(Reflect.field(element, 'name'))).toLowerCase() == 'background')
+ 					continue;
+ 				if(elementType == 'text')
+ 				{
+-					var text:FlxText = new FlxText(80, y, FlxG.width - 160, Std.string(element.value), 28);
+-					GUITransformManager.setStableName(this, text, 'element:' + element.name);
++					var text:FlxText = new FlxText(80, y, FlxG.width - 160, Reflect.field(element, 'value') == null ? '' : Std.string(Reflect.field(element, 'value')), 28);
++					GUITransformManager.setStableName(this, text, 'element:' + Std.string(Reflect.field(element, 'name')));
+ 					text.setFormat(Paths.font('vcr.ttf'), 28, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+ 					add(text);
+ 					y += text.height + 16;
+@@ -90,14 +88,14 @@
+ 					var visual:FlxSprite;
+ 					try
+ 					{
+-						visual = createVisualElement(elementType, Std.string(element.value));
++						visual = createVisualElement(elementType, Reflect.field(element, 'value') == null ? '' : Std.string(Reflect.field(element, 'value')));
+ 					}
+ 					catch(error:Dynamic)
+ 					{
+-						trace('Custom GUI element ' + Std.string(element.name) + ' could not be loaded: ' + Std.string(error));
++						trace('Custom GUI element ' + Std.string(Reflect.field(element, 'name')) + ' could not be loaded: ' + Std.string(error));
+ 						visual = new FlxSprite().makeGraphic(64, 64, 0xFFFF00FF);
+ 					}
+-					GUITransformManager.setStableName(this, visual, 'element:' + element.name);
++					GUITransformManager.setStableName(this, visual, 'element:' + Std.string(Reflect.field(element, 'name')));
+ 					visual.screenCenter(X);
+ 					visual.y = y;
+ 					add(visual);
+@@ -105,9 +103,9 @@
+ 				}
+ 			}
+ 		}
+-		else if(tab.text != null && tab.text.length > 0)
++		else if(Reflect.field(tab, 'text') != null && Std.string(Reflect.field(tab, 'text')).length > 0)
+ 		{
+-			var content:FlxText = new FlxText(80, 220, FlxG.width - 160, tab.text, 28);
++			var content:FlxText = new FlxText(80, 220, FlxG.width - 160, Std.string(Reflect.field(tab, 'text')), 28);
+ 			GUITransformManager.setStableName(this, content, 'screen-content');
+ 			content.setFormat(Paths.font('vcr.ttf'), 28, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+ 			add(content);
+@@ -128,13 +126,12 @@
+ 	override function update(elapsed:Float):Void
+ 	{
+ 		if(controls.BACK || FlxG.keys.justPressed.ESCAPE)
+-			MusicBeatState.switchState(returnToWorkspace ? new GUIEditorState() : new MainMenuState());
+-		super.update(elapsed);
+-		if(GUITransformManager.pendingEditorOpen && subState == null && !GUITransformManager.editorOpen)
+ 		{
+ 			GUITransformManager.pendingEditorOpen = false;
+-			openGUIEditor();
++			MusicBeatState.switchState(new MainMenuState());
++			return;
+ 		}
++		super.update(elapsed);
+ 	}
+ 
+ }
+--- a/source/states/MainMenuState.hx
++++ b/source/states/MainMenuState.hx
+@@ -247,7 +247,7 @@
+ 	{
+ 		FlxG.sound.play(Paths.sound('scrollMenu'));
+ 		if(StringTools.startsWith(optionShit[curSelected], 'custom:'))
+-			menuItems.members[curSelected].color = FlxColor.WHITE;
++			menuItems.members[curSelected].alpha = 0.72;
+ 		else
+ 		{
+ 			menuItems.members[curSelected].animation.play('idle');
+@@ -263,7 +263,7 @@
+ 			curSelected = menuItems.length - 1;
+ 
+ 		if(StringTools.startsWith(optionShit[curSelected], 'custom:'))
+-			menuItems.members[curSelected].color = FlxColor.YELLOW;
++			menuItems.members[curSelected].alpha = 1.0;
+ 		else
+ 		{
+ 			menuItems.members[curSelected].animation.play('selected');
+--- /dev/null
++++ b/source/states/editors/CustomGUIPreviewSubState.hx
+@@ -0,0 +1,228 @@
++package states.editors;
++
++import backend.CustomGUITabs;
++import backend.GUITransformManager;
++import backend.MusicBeatSubstate;
++import flixel.FlxG;
++import flixel.FlxSprite;
++import flixel.text.FlxText;
++import flixel.text.FlxText.FlxTextBorderStyle;
++import flixel.util.FlxColor;
++
++/**
++ * Previews a saved custom GUI screen inside the integrated GUI Editor.
++ * Closing the preview reveals the screen library; it never switches game states.
++ */
++class CustomGUIPreviewSubState extends MusicBeatSubstate
++{
++	public var guiLayoutId:String;
++	public var guiLayoutClass:String = 'states.CustomGUIState';
++	var tabName:String;
++	var onReturn:Void->Void;
++	var returned:Bool = false;
++	var editButton:FlxSprite;
++	var editButtonLabel:FlxText;
++	var footerText:FlxText;
++	var errorText:FlxText;
++
++	public function new(tabName:String, onReturn:Void->Void = null)
++	{
++		super();
++		this.tabName = tabName;
++		this.guiLayoutId = tabName;
++		this.onReturn = onReturn;
++	}
++
++	override function create():Void
++	{
++		FlxG.mouse.visible = true;
++		var tab:Dynamic = CustomGUITabs.find(tabName);
++		if(tab == null)
++		{
++			addMessage('SCREEN NOT FOUND', 'This screen may have been deleted or renamed. Press ESC to return to the screen library.');
++			super.create();
++			return;
++		}
++
++		var elements:Array<Dynamic> = tab.elements == null ? [] : cast tab.elements;
++		var customBackground:Dynamic = null;
++		for(element in elements)
++		{
++			if(element == null) continue;
++			var elementType:String = Std.string(Reflect.field(element, 'type')).toLowerCase();
++			if((elementType == 'image' || elementType == 'animated')
++				&& StringTools.trim(Std.string(Reflect.field(element, 'name'))).toLowerCase() == 'background')
++			{
++				customBackground = element;
++				break;
++			}
++		}
++
++		var bg:FlxSprite;
++		if(customBackground == null)
++		{
++			bg = GUITransformManager.createVisualElement('image', 'menuDesat');
++			GUITransformManager.setStableName(this, bg, 'screen-background');
++			bg.alpha = 0.6;
++		}
++		else
++		{
++			bg = safeCreateVisual(Std.string(Reflect.field(customBackground, 'type')).toLowerCase(),
++				Std.string(Reflect.field(customBackground, 'value')));
++			GUITransformManager.setStableName(this, bg, 'custom-background');
++		}
++		if(bg != null)
++		{
++			bg.setGraphicSize(FlxG.width, FlxG.height);
++			bg.updateHitbox();
++			bg.screenCenter();
++			add(bg);
++		}
++
++		var title:FlxText = new FlxText(0, 100, FlxG.width, Std.string(tab.name), 48);
++		GUITransformManager.setStableName(this, title, 'screen-title');
++		title.setFormat(Paths.font('vcr.ttf'), 48, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
++		add(title);
++
++		if(elements.length > 0)
++		{
++			var y:Float = 220;
++			for(element in elements)
++			{
++				if(element == null) continue;
++				var elementName:String = Std.string(Reflect.field(element, 'name'));
++				var elementType:String = Std.string(Reflect.field(element, 'type')).toLowerCase();
++				var elementValue:Dynamic = Reflect.field(element, 'value');
++				if(elementName == 'null' || elementName.length == 0) elementName = 'Element';
++				if((elementType == 'image' || elementType == 'animated') && elementName.toLowerCase() == 'background')
++					continue;
++				if(elementType == 'text')
++				{
++					var text:FlxText = new FlxText(80, y, FlxG.width - 160, Std.string(elementValue), 28);
++					GUITransformManager.setStableName(this, text, 'element:' + elementName);
++					text.setFormat(Paths.font('vcr.ttf'), 28, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
++					add(text);
++					y += text.height + 16;
++				}
++				else
++				{
++					var visual:FlxSprite = safeCreateVisual(elementType, elementValue == null ? '' : Std.string(elementValue));
++					if(visual == null) continue;
++					GUITransformManager.setStableName(this, visual, 'element:' + elementName);
++					visual.screenCenter(X);
++					visual.y = y;
++					add(visual);
++					y += visual.height + 16;
++				}
++			}
++		}
++		else if(Reflect.field(tab, 'text') != null && Std.string(Reflect.field(tab, 'text')).length > 0)
++		{
++			var content:FlxText = new FlxText(80, 220, FlxG.width - 160, Std.string(Reflect.field(tab, 'text')), 28);
++			GUITransformManager.setStableName(this, content, 'screen-content');
++			content.setFormat(Paths.font('vcr.ttf'), 28, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
++			add(content);
++		}
++
++		var footer:FlxSprite = new FlxSprite(0, FlxG.height - 58).makeGraphic(FlxG.width, 58, 0xEE100A19);
++		footer.scrollFactor.set();
++		Reflect.setField(footer, 'guiEditorIgnore', true);
++		add(footer);
++		footerText = addText(18, FlxG.height - 39, FlxG.width - 250, 'PREVIEW  /  F2 OR EDIT SCREEN TO VISUALLY EDIT  /  ESC RETURNS TO SCREEN LIBRARY', 12);
++		Reflect.setField(footerText, 'guiEditorIgnore', true);
++		editButton = new FlxSprite(FlxG.width - 212, FlxG.height - 49).makeGraphic(194, 36, 0xFF59249A);
++		editButton.scrollFactor.set();
++		Reflect.setField(editButton, 'guiEditorIgnore', true);
++		add(editButton);
++		editButtonLabel = addText(FlxG.width - 208, FlxG.height - 39, 186, 'EDIT SCREEN', 14);
++		Reflect.setField(editButtonLabel, 'guiEditorIgnore', true);
++		super.create();
++	}
++
++	function safeCreateVisual(kind:String, value:String):FlxSprite
++	{
++		try
++		{
++			return GUITransformManager.createVisualElement(kind, value);
++		}
++		catch(error:Dynamic)
++		{
++			trace('Custom GUI preview could not create ' + kind + ' element: ' + Std.string(error));
++			return new FlxSprite().makeGraphic(64, 64, 0xFFFF00FF);
++		}
++	}
++
++	function addMessage(heading:String, message:String):Void
++	{
++		var bg:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, 0xFF100A19);
++		add(bg);
++		addText(0, FlxG.height * 0.36, FlxG.width, heading, 32);
++		addText(80, FlxG.height * 0.46, FlxG.width - 160, message, 18);
++	}
++
++	function addText(x:Float, y:Float, width:Float, value:String, size:Int):FlxText
++	{
++		var text:FlxText = new FlxText(x, y, width, value, size);
++		text.setFormat(Paths.font('vcr.ttf'), size, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
++		text.scrollFactor.set();
++		add(text);
++		return text;
++	}
++
++	override function update(elapsed:Float):Void
++	{
++		if(controls.BACK || FlxG.keys.justPressed.ESCAPE)
++		{
++			closePreview();
++			return;
++		}
++		if(FlxG.keys.justPressed.F2 || (editButton != null && FlxG.mouse.justPressed && FlxG.mouse.overlaps(editButton)))
++		{
++			openVisualEditor();
++			return;
++		}
++		if(editButton != null)
++		{
++			var hovered:Bool = FlxG.mouse.overlaps(editButton);
++			editButton.alpha = hovered ? 1 : 0.88;
++			editButtonLabel.alpha = hovered ? 1 : 0.8;
++		}
++		super.update(elapsed);
++	}
++
++	function openVisualEditor():Void
++	{
++		if(subState != null || editButton == null) return;
++		GUITransformManager.editorOpen = true;
++		FlxG.mouse.visible = true;
++		try
++		{
++			openSubState(new GUIEditorSubState(this, function()
++			{
++				FlxG.mouse.visible = true;
++			}));
++			if(footerText != null) footerText.text = 'VISUAL EDITOR OPEN  /  SAVE YOUR CHANGES, THEN EXIT TO RETURN HERE';
++		}
++		catch(error:Dynamic)
++		{
++			GUITransformManager.editorOpen = false;
++			if(errorText == null)
++			{
++				errorText = addText(20, FlxG.height - 94, FlxG.width - 40, 'EDITOR OPEN FAILED  /  ' + Std.string(error), 12);
++				Reflect.setField(errorText, 'guiEditorIgnore', true);
++			}
++			trace('Could not open visual editor for custom screen: ' + Std.string(error));
++		}
++	}
++
++	function closePreview():Void
++	{
++		if(returned) return;
++		returned = true;
++		if(onReturn != null)
++		{
++			try onReturn() catch(error:Dynamic) trace('GUI preview return callback failed: ' + Std.string(error));
++		}
++		close();
++	}
++}
+--- a/source/states/editors/GUIEditorState.hx
++++ b/source/states/editors/GUIEditorState.hx
+@@ -2,20 +2,20 @@
+ 
+ import backend.CustomGUITabs;
+ import backend.GUITransformManager;
++import backend.MusicBeatSubstate;
+ import flixel.FlxG;
+ import flixel.FlxSprite;
+ import flixel.addons.ui.FlxInputText;
+ import flixel.text.FlxText;
+ import flixel.text.FlxText.FlxTextBorderStyle;
+ import flixel.util.FlxColor;
+-import states.CustomGUIState;
+ 
+ /**
+- * In-game GUI screen workspace. This replaces the old single-form screen
+- * manager with a screen library, an element editor, and a direct preview path.
+- * Access this workspace from the developer editor menu (7). Previews open the live editor automatically.
++ * Integrated in-game GUI screen library. It is opened from the live GUI Editor,
++ * not as a separate developer-menu destination. Saved screens preview and open
++ * the same live visual editor without leaving the current editor session.
+  */
+-class GUIEditorState extends MusicBeatState
++class GUIEditorState extends MusicBeatSubstate
+ {
+ 	static inline var SIDEBAR_WIDTH:Int = 310;
+ 	static inline var RIGHT_WIDTH:Int = 370;
+@@ -30,7 +30,7 @@
+ 	var screenRowBgs:Array<FlxSprite> = [];
+ 	var screenRowNames:Array<String> = [];
+ 	var elementRowBgs:Array<FlxSprite> = [];
+-	var elementRowTexts:Array<FlxText> = [];	
++	var elementRowTexts:Array<FlxText> = [];
+ 	var elementRowData:Array<Dynamic> = [];
+ 	var actionButtons:Array<Dynamic> = [];
+ 	var screenPageText:FlxText;
+@@ -39,11 +39,22 @@
+ 	var elementOffset:Int = 0;
+ 	var selectedScreen:String = '';
+ 	var selectedElementOriginalName:String = null;
++	// Keep the owning screen with the selected row. The editable screen-name field
++	// can be changed independently and must never redirect an update/delete.
++	var selectedElementScreenName:String = null;
++	var previousMouseVisible:Bool = true;
++	var workspaceClosed:Bool = false;
++
++	public function new()
++	{
++		super();
++		guiTransformUpdatesEnabled = false;
++	}
+ 
+ 	override function create():Void
+ 	{
++		previousMouseVisible = FlxG.mouse.visible;
+ 		FlxG.mouse.visible = true;
+-		FlxG.camera.bgColor = 0xFF0B0710;
+ 
+ 		var bg:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, 0xFF0D0913);
+ 		add(bg);
+@@ -56,8 +67,9 @@
+ 		addPanel(0, FlxG.height - 64, FlxG.width, 2, 0xFF8737D8);
+ 
+ 		addText(24, 12, 300, 'PSYCH ENGINE 0.7.3', 20, 0xFFD39BFF, LEFT);
+-		addText(24, 42, 460, 'GUI WORKSPACE  /  SCREENS & ELEMENTS', 13, 0xFFECE4F5, LEFT);
+-		addText(FlxG.width - 350, 24, 320, 'MOD GUI PROJECT', 16, 0xFFFFD66E, RIGHT);
++		addText(24, 42, 460, 'GUI EDITOR  /  SCREEN LIBRARY', 13, 0xFFECE4F5, LEFT);
++		addText(FlxG.width - 520, 24, 250, 'SCREEN LIBRARY', 16, 0xFFFFD66E, RIGHT);
++		addActionButton('BACK TO LIVE EDITOR', FlxG.width - 252, 18, 230, 36, closeWorkspace, true);
+ 
+ 		// Screen library.
+ 		addText(34, 114, SIDEBAR_WIDTH - 32, 'SCREEN LIBRARY', 17, 0xFFC58BFF, LEFT);
+@@ -88,7 +100,7 @@
+ 		addPanel(centerX + 8, FlxG.height - 252, centerW - 16, 1, 0xFF49345D);
+ 		addText(centerX + 24, FlxG.height - 234, centerW - 48, 'VISUAL EDITING WORKFLOW', 13, 0xFFC58BFF, LEFT);
+ 		addText(centerX + 24, FlxG.height - 208, centerW - 48,
+-			'Open Preview / Visual Edit to run this screen with the live editor. Changes are saved to the active mod; press ESC to leave the visual editor, then ESC again to return here.',
++			'Open Preview / Visual Edit to run this screen with the live editor. Changes save to the active mod; ESC leaves visual editing, then ESC again returns to this library.',
+ 			12, 0xFFD3C7DE, LEFT);
+ 
+ 		// Element inspector.
+@@ -101,13 +113,14 @@
+ 		elementTypeInput = addInput(rightX, 224, rightW, 'text');
+ 		addText(rightX, 264, rightW, 'Text, asset key or empty rectangle', 11, 0xFFE6D9F1, LEFT);
+ 		elementValueInput = addInput(rightX, 284, rightW, '');
+-		addActionButton('ADD / UPDATE ELEMENT', rightX, 326, rightW, 31, saveElement, true);
+-		addActionButton('DELETE SELECTED ELEMENT', rightX, 364, rightW, 31, deleteElement, false);
+-		addPanel(rightX, 416, rightW, 1, 0xFF49345D);
+-		addText(rightX, 434, rightW, 'SCREEN ACTIONS', 13, 0xFFC58BFF, LEFT);
+-		addActionButton('OPEN PREVIEW  /  VISUAL EDIT', rightX, 464, rightW, 34, openSelectedScreen, true);
+-		addActionButton('DELETE SCREEN', rightX, 506, rightW, 31, deleteScreen, false);
+-		addText(rightX, 558, rightW, 'Supported element types:\ntext  /  image  /  animated  /  icon  /  rectangle\n\nAnimated elements use Sparrow atlases. Icons use Psych Engine HealthIcon support.',
++		addActionButton('NEW ELEMENT', rightX, 326, rightW, 31, newElement, false);
++		addActionButton('ADD / UPDATE ELEMENT', rightX, 364, rightW, 31, saveElement, true);
++		addActionButton('DELETE SELECTED ELEMENT', rightX, 402, rightW, 31, deleteElement, false);
++		addPanel(rightX, 444, rightW, 1, 0xFF49345D);
++		addText(rightX, 462, rightW, 'SCREEN ACTIONS', 13, 0xFFC58BFF, LEFT);
++		addActionButton('OPEN PREVIEW  /  VISUAL EDIT', rightX, 492, rightW, 34, openSelectedScreen, true);
++		addActionButton('DELETE SELECTED SCREEN', rightX, 534, rightW, 31, deleteScreen, false);
++		addText(rightX, 578, rightW, 'Supported element types:\ntext  /  image  /  animated  /  icon  /  rectangle\n\nAnimated elements use Sparrow atlases. Icons use Psych Engine HealthIcon support.',
+ 			11, 0xFFBDB0C9, LEFT);
+ 
+ 		statusText = addText(22, FlxG.height - 42, FlxG.width - 44, 'READY  /  Create a screen or select an existing one.', 13, 0xFFFFD66E, LEFT);
+@@ -137,9 +150,10 @@
+ 			}
+ 		}
+ 
++		updateListHover();
+ 		if(updateActionButtons())
+ 		{
+-			if(!superUpdated) super.update(elapsed);
++			if(!superUpdated && !workspaceClosed) super.update(elapsed);
+ 			return;
+ 		}
+ 		if(FlxG.mouse.justPressed)
+@@ -148,8 +162,11 @@
+ 			selectElementFromList();
+ 		}
+ 		if(!escapeConsumed && (controls.BACK || FlxG.keys.justPressed.ESCAPE))
+-			MusicBeatState.switchState(new MasterEditorMenu());
+-		if(!superUpdated) super.update(elapsed);
++		{
++			closeWorkspace();
++			return;
++		}
++		if(!superUpdated && !workspaceClosed) super.update(elapsed);
+ 	}
+ 
+ 	function addPanel(x:Float, y:Float, width:Float, height:Float, color:FlxColor):Void
+@@ -206,13 +223,45 @@
+ 			button.label.alpha = hovered ? 1 : 0.78;
+ 			if(hovered && FlxG.mouse.justPressed)
+ 			{
+-				FlxG.sound.play(Paths.sound('scrollMenu'), 0.25);
++				// Optional UI audio must never prevent the actual editor action.
++				try
++				{
++					FlxG.sound.play(Paths.sound('scrollMenu'), 0.25);
++				}
++				catch(soundError:Dynamic)
++				{
++					trace('GUI Screen Workspace button sound failed: ' + Std.string(soundError));
++				}
+ 				var callback:Void->Void = cast button.callback;
+-				callback();
++				try
++				{
++					callback();
++				}
++				catch(error:Dynamic)
++				{
++					statusText.text = 'ACTION FAILED  /  ' + Std.string(error);
++					trace('GUI Screen Workspace action failed: ' + Std.string(error));
++				}
+ 				return true;
+ 			}
+ 		}
+ 		return false;
++	}
++
++	function updateListHover():Void
++	{
++		for(i in 0...screenRowBgs.length)
++		{
++			var hovered:Bool = FlxG.mouse.overlaps(screenRowBgs[i]);
++			screenRowBgs[i].alpha = hovered ? 1 : 0.9;
++			if(i < screenRows.length) screenRows[i].alpha = hovered ? 1 : 0.86;
++		}
++		for(i in 0...elementRowBgs.length)
++		{
++			var hovered:Bool = FlxG.mouse.overlaps(elementRowBgs[i]);
++			 elementRowBgs[i].alpha = hovered ? 1 : 0.9;
++			if(i < elementRowTexts.length) elementRowTexts[i].alpha = hovered ? 1 : 0.86;
++		}
+ 	}
+ 
+ 	function selectScreenFromList():Void
+@@ -235,6 +284,7 @@
+ 			{
+ 				var element:Dynamic = elementRowData[i];
+ 				selectedElementOriginalName = Std.string(element.name);
++				selectedElementScreenName = selectedScreen.length > 0 ? selectedScreen : StringTools.trim(screenNameInput.text);
+ 				elementNameInput.text = Std.string(element.name);
+ 				elementTypeInput.text = Std.string(element.type);
+ 				elementValueInput.text = Std.string(element.value);
+@@ -249,6 +299,7 @@
+ 		selectedScreen = name;
+ 		elementOffset = 0;
+ 		selectedElementOriginalName = null;
++		selectedElementScreenName = null;
+ 		elementNameInput.text = 'new_element';
+ 		elementTypeInput.text = 'text';
+ 		elementValueInput.text = '';
+@@ -276,6 +327,7 @@
+ 				if(StringTools.trim(Std.string(savedTabs[i].name)).toLowerCase() == selectedScreen.toLowerCase())
+ 					screenOffset = Std.int(i / screenPageSize()) * screenPageSize();
+ 			selectedElementOriginalName = null;
++			selectedElementScreenName = null;
+ 			clearFocus();
+ 			statusText.text = 'SAVED  /  Screen "' + name + '" is ready for elements.';
+ 			refreshLists();
+@@ -284,6 +336,17 @@
+ 		{
+ 			statusText.text = 'SAVE FAILED  /  ' + Std.string(error);
+ 		}
++	}
++
++	function newElement():Void
++	{
++		selectedElementOriginalName = null;
++		selectedElementScreenName = null;
++		elementNameInput.text = 'new_element';
++		elementTypeInput.text = 'text';
++		elementValueInput.text = '';
++		clearFocus();
++		statusText.text = 'NEW ELEMENT  /  Enter a name, type and value, then click ADD / UPDATE ELEMENT.';
+ 	}
+ 
+ 	function saveElement():Void
+@@ -296,6 +359,12 @@
+ 		if(screenName.length == 0 || CustomGUITabs.find(screenName) == null)
+ 		{
+ 			statusText.text = 'CREATE OR SELECT A SCREEN FIRST.';
++			return;
++		}
++		if(selectedElementOriginalName != null && selectedElementScreenName != null
++			&& selectedElementScreenName.toLowerCase() != screenName.toLowerCase())
++		{
++			statusText.text = 'The selected element belongs to ' + selectedElementScreenName + '. Select that screen or click NEW ELEMENT to create a different item.';
+ 			return;
+ 		}
+ 		if(elementName.length == 0 || (StringTools.trim(value).length == 0 && type != 'rectangle'))
+@@ -336,6 +405,7 @@
+ 						elementOffset = Std.int(i / elementPageSize()) * elementPageSize();
+ 			}
+ 			selectedElementOriginalName = elementName;
++			selectedElementScreenName = selectedScreen;
+ 			clearFocus();
+ 			statusText.text = 'SAVED  /  ' + elementName + ' (' + type + ')';
+ 			refreshLists();
+@@ -348,9 +418,14 @@
+ 
+ 	function deleteScreen():Void
+ 	{
+-		var requestedName:String = StringTools.trim(screenNameInput.text);
++		var requestedName:String = selectedScreen.length > 0 ? selectedScreen : StringTools.trim(screenNameInput.text);
+ 		try
+ 		{
++			if(requestedName.length == 0)
++			{
++				statusText.text = 'Select a screen before deleting it.';
++				return;
++			}
+ 			var existing:Dynamic = CustomGUITabs.find(requestedName);
+ 			if(existing == null)
+ 			{
+@@ -377,6 +452,7 @@
+ 				trace('GUI screen was deleted, but its saved layout could not be removed: ' + layoutCleanupWarning);
+ 			}
+ 			selectedElementOriginalName = null;
++			selectedElementScreenName = null;
+ 			elementNameInput.text = 'new_element';
+ 			elementTypeInput.text = 'text';
+ 			elementValueInput.text = '';
+@@ -414,8 +490,15 @@
+ 
+ 	function deleteElement():Void
+ 	{
+-		var screenName:String = StringTools.trim(screenNameInput.text);
++		var screenName:String = selectedElementOriginalName != null && selectedElementScreenName != null
++			? selectedElementScreenName : StringTools.trim(screenNameInput.text);
+ 		var elementName:String = selectedElementOriginalName == null ? StringTools.trim(elementNameInput.text) : selectedElementOriginalName;
++		if(selectedElementOriginalName != null && selectedScreen.length > 0 && selectedElementScreenName != null
++			&& selectedScreen.toLowerCase() != selectedElementScreenName.toLowerCase())
++		{
++			statusText.text = 'The selected element belongs to another screen. Select its screen before deleting it.';
++			return;
++		}
+ 		try
+ 		{
+ 			if(!CustomGUITabs.deleteElement(screenName, elementName))
+@@ -427,6 +510,7 @@
+ 			elementTypeInput.text = 'text';
+ 			elementValueInput.text = '';
+ 			selectedElementOriginalName = null;
++			selectedElementScreenName = null;
+ 			clearFocus();
+ 			statusText.text = 'DELETED  /  Element "' + elementName + '"';
+ 			refreshLists();
+@@ -451,21 +535,40 @@
+ 		name = Std.string(tab.name);
+ 		screenNameInput.text = name;
+ 		selectedScreen = name;
+-		FlxG.sound.play(Paths.sound('confirmMenu'));
+-		GUITransformManager.pendingEditorOpen = true;
+-		MusicBeatState.switchState(new CustomGUIState(name, true));
++		// Sound is optional; a missing sound asset must not block screen preview.
++		try
++		{
++			FlxG.sound.play(Paths.sound('confirmMenu'));
++		}
++		catch(soundError:Dynamic)
++		{
++			trace('Custom GUI preview sound failed: ' + Std.string(soundError));
++		}
++		try
++		{
++			openSubState(new CustomGUIPreviewSubState(name, function()
++			{
++				statusText.text = 'PREVIEW CLOSED  /  Returned to the screen library.';
++			}));
++			statusText.text = 'PREVIEW OPEN  /  Press ESC to return to the screen library.';
++		}
++		catch(error:Dynamic)
++		{
++			statusText.text = 'PREVIEW FAILED  /  ' + Std.string(error);
++			trace('Could not open custom GUI preview: ' + Std.string(error));
++		}
+ 	}
+ 
+ 	function screenPageSize():Int
+ 	{
+ 		// Reserve the full 30px row height inside the visible list region.
+-		return Std.int(Math.max(1, Std.int(Math.floor((FlxG.height - 96 - 30 - 330) / 36)) + 1));
++		return Std.int(Math.max(1, Std.int(Math.floor((FlxG.height - 96 - 330) / 36)) + 1));
+ 	}
+ 
+ 	function elementPageSize():Int
+ 	{
+ 		// Reserve the full 25px element-row height before calculating page size.
+-		return Std.int(Math.max(1, Std.int(Math.floor((FlxG.height - 280 - 25 - 392) / 30)) + 1));
++		return Std.int(Math.max(1, Std.int(Math.floor((FlxG.height - 280 - 392) / 30)) + 1));
+ 	}
+ 
+ 	function previousScreenPage():Void
+@@ -574,16 +677,33 @@
+ 		}
+ 	}
+ 
++	function closeWorkspace():Void
++	{
++		if(workspaceClosed) return;
++		clearFocus();
++		workspaceClosed = true;
++		FlxG.mouse.visible = previousMouseVisible;
++		close();
++	}
++
++	override function destroy():Void
++	{
++		if(!workspaceClosed)
++			FlxG.mouse.visible = previousMouseVisible;
++		workspaceClosed = true;
++		super.destroy();
++	}
++
+ 	function hasFocusedInput():Bool
+ 	{
+-		return screenNameInput.hasFocus || elementNameInput.hasFocus || elementTypeInput.hasFocus || elementValueInput.hasFocus;
++		return (screenNameInput != null && screenNameInput.hasFocus) || (elementNameInput != null && elementNameInput.hasFocus) || (elementTypeInput != null && elementTypeInput.hasFocus) || (elementValueInput != null && elementValueInput.hasFocus);
+ 	}
+ 
+ 	function clearFocus():Void
+ 	{
+-		screenNameInput.hasFocus = false;
+-		elementNameInput.hasFocus = false;
+-		elementTypeInput.hasFocus = false;
+-		elementValueInput.hasFocus = false;
++		if(screenNameInput != null) screenNameInput.hasFocus = false;
++		if(elementNameInput != null) elementNameInput.hasFocus = false;
++		if(elementTypeInput != null) elementTypeInput.hasFocus = false;
++		if(elementValueInput != null) elementValueInput.hasFocus = false;
+ 	}
+ }
+--- a/source/states/editors/GUIEditorSubState.hx
++++ b/source/states/editors/GUIEditorSubState.hx
+@@ -3,7 +3,9 @@
+ import backend.GUITransformManager;
+ import backend.MusicBeatSubstate;
+ import flixel.FlxG;
++import flixel.FlxCamera;
+ import flixel.FlxSprite;
++import flixel.math.FlxPoint;
+ import flixel.addons.ui.FlxInputText;
+ import flixel.group.FlxGroup;
+ import flixel.text.FlxText;
+@@ -43,6 +45,9 @@
+ 	var dragging:Bool = false;
+ 	var dragStartX:Float = 0;
+ 	var dragStartY:Float = 0;
++	var dragCamera:FlxCamera;
++	var selectedCamera:FlxCamera;
++	var dragMousePosition:FlxPoint = new FlxPoint();
+ 	var dragLayoutX:Float = 0;
+ 	var dragLayoutY:Float = 0;
+ 	var dragScaleX:Float = 1;
+@@ -50,6 +55,11 @@
+ 	var dragStartRotation:Float = 0;
+ 	var undoStack:Array<String> = [];
+ 	var redoStack:Array<String> = [];
++	var savedSnapshot:String = null;
++	var editRollbackSnapshot:String = null;
++	var editRollbackUndo:Array<String> = [];
++	var editRollbackRedo:Array<String> = [];
++	var editRollbackDirty:Bool = false;
+ 	var textInput:FlxInputText;
+ 	var detailsText:FlxText;
+ 	var statusText:FlxText;
+@@ -64,6 +74,8 @@
+ 		super();
+ 		this.targetState = targetState;
+ 		this.closeHandler = closeHandler;
++		// The editor's own panels are not part of the target game's layout.
++		guiTransformUpdatesEnabled = false;
+ 	}
+ 
+ 	override function create():Void
+@@ -109,17 +121,40 @@
+ 		addText(264, 9, 180, 'LIVE SCREEN EDITOR', 15, FlxColor.WHITE, 'left');
+ 		addText(264, 36, 180, 'Select an object in the canvas.', 10, 0xFFB9A9C9, 'left');
+ 
+-		var toolbarX:Int = Std.int(Math.max(280, Math.min(580, FlxG.width - 830)));
+-		addButton('SAVE', toolbarX, 20, 68, saveChanges, true);
+-		addButton('UNDO', toolbarX + 74, 20, 68, undo);
+-		addButton('REDO', toolbarX + 148, 20, 68, redo);
+-		addButton('+ TEXT', toolbarX + 222, 20, 76, addTextElement);
+-		addButton('+ SHAPE', toolbarX + 304, 20, 82, addRectangleElement);
+-		addButton('+ IMAGE', toolbarX + 392, 20, 82, addImageElement);
+-		addButton('+ ANIM', toolbarX + 480, 20, 78, addAnimatedElement);
+-		addButton('+ ICON', toolbarX + 564, 20, 72, addIconElement);
+-		addButton('DELETE', toolbarX + 642, 20, 78, deleteSelected);
+-		addButton('EXIT', FlxG.width - 92, 20, 76, closeEditor);
++		if(FlxG.width < 1280)
++		{
++			// At smaller resolutions, a single horizontal toolbar collided with the
++			// title and EXIT button. Use two compact rows inside the existing header.
++			var compactGap:Int = 5;
++			var compactX:Int = LEFT_WIDTH + 190;
++			var compactButtonW:Int = Std.int((FlxG.width - compactX - 10 - compactGap * 4) / 5);
++			compactButtonW = Std.int(Math.max(48, compactButtonW));
++			var rowTwoY:Int = 42;
++			addButton('SAVE', compactX, 7, compactButtonW, saveChanges, true);
++			addButton('UNDO', compactX + (compactButtonW + compactGap), 7, compactButtonW, undo);
++			addButton('REDO', compactX + (compactButtonW + compactGap) * 2, 7, compactButtonW, redo);
++			addButton('+ TEXT', compactX + (compactButtonW + compactGap) * 3, 7, compactButtonW, addTextElement);
++			addButton('+ SHAPE', compactX + (compactButtonW + compactGap) * 4, 7, compactButtonW, addRectangleElement);
++			addButton('+ IMAGE', compactX, rowTwoY, compactButtonW, addImageElement);
++			addButton('+ ANIM', compactX + (compactButtonW + compactGap), rowTwoY, compactButtonW, addAnimatedElement);
++			addButton('+ ICON', compactX + (compactButtonW + compactGap) * 2, rowTwoY, compactButtonW, addIconElement);
++			addButton('DELETE', compactX + (compactButtonW + compactGap) * 3, rowTwoY, compactButtonW, deleteSelected);
++			addButton('EXIT', compactX + (compactButtonW + compactGap) * 4, rowTwoY, compactButtonW, closeEditor);
++		}
++		else
++		{
++			var toolbarX:Int = Std.int(Math.max(280, Math.min(580, FlxG.width - 830)));
++			addButton('SAVE', toolbarX, 20, 68, saveChanges, true);
++			addButton('UNDO', toolbarX + 74, 20, 68, undo);
++			addButton('REDO', toolbarX + 148, 20, 68, redo);
++			addButton('+ TEXT', toolbarX + 222, 20, 76, addTextElement);
++			addButton('+ SHAPE', toolbarX + 304, 20, 82, addRectangleElement);
++			addButton('+ IMAGE', toolbarX + 392, 20, 82, addImageElement);
++			addButton('+ ANIM', toolbarX + 480, 20, 78, addAnimatedElement);
++			addButton('+ ICON', toolbarX + 564, 20, 72, addIconElement);
++			addButton('DELETE', toolbarX + 642, 20, 78, deleteSelected);
++			addButton('EXIT', FlxG.width - 92, 20, 76, closeEditor);
++		}
+ 
+ 		// Left dock: tools first, then a proper named object hierarchy.
+ 		addText(18, 92, LEFT_WIDTH - 36, 'TOOLBOX', 18, 0xFFC58BFF, 'left');
+@@ -129,17 +164,19 @@
+ 		addButton('MOVE', 26 + toolW, 145, toolW, moveMode);
+ 		addButton('RESIZE', 18, 181, toolW, resizeMode);
+ 		addButton('ROTATE', 26 + toolW, 181, toolW, rotateMode);
+-		addPanel(16, 226, LEFT_WIDTH - 32, 1, 0xFF49345D);
+-		addText(18, 242, 118, 'OBJECTS', 17, 0xFFC58BFF, 'left');
+-		addText(18, 266, LEFT_WIDTH - 36, 'Select a layer to inspect its properties.', 11, 0xFFAA9BB9, 'left');
+-		addButton('PREV', LEFT_WIDTH - 112, 242, 42, previousLayerPage);
+-		addButton('NEXT', LEFT_WIDTH - 64, 242, 46, nextLayerPage);
++		addButton('SCREENS', 18, 216, 104, openScreenWorkspace, true);
++		addButton('REFRESH', 130, 216, 106, refreshTargets);
++		addPanel(16, 250, LEFT_WIDTH - 32, 1, 0xFF49345D);
++		addText(18, 264, 118, 'OBJECTS', 17, 0xFFC58BFF, 'left');
++		addText(18, 288, LEFT_WIDTH - 36, 'Select a layer to inspect its properties.', 11, 0xFFAA9BB9, 'left');
++		addButton('PREV', LEFT_WIDTH - 112, 264, 42, previousLayerPage);
++		addButton('NEXT', LEFT_WIDTH - 64, 264, 46, nextLayerPage);
+ 
+ 		// Right dock: object inspector with grouped transform and content actions.
+ 		var innerX:Int = rightX + 16;
+ 		var innerW:Int = RIGHT_WIDTH - 32;
+ 		addText(innerX, 92, innerW, 'INSPECTOR', 18, 0xFFC58BFF, 'left');
+-		detailsText = addText(innerX, 121, innerW, '', 13, FlxColor.WHITE, 'left');
++		detailsText = addText(innerX, 121, innerW, '', 12, FlxColor.WHITE, 'left');
+ 		addPanel(innerX, 206, innerW, 1, 0xFF49345D);
+ 		addText(innerX, 220, innerW, 'TRANSFORM', 15, 0xFFC58BFF, 'left');
+ 		var buttonW:Int = Std.int((innerW - 18) / 4);
+@@ -179,8 +216,6 @@
+ 		addButton('ANIMATE', innerX + 228, 470, 70, previewAnimation);
+ 		addText(innerX, 520, innerW, 'ANIMATION PREVIEW', 13, 0xFFC58BFF, 'left');
+ 		addText(innerX, 542, innerW, 'Use ANIMATE to preview Health Icon normal / losing states or restart a sprite atlas animation.', 11, 0xFFBDB0C9, 'left');
+-		addText(innerX, 606, innerW, 'TIP', 13, 0xFFFFD66E, 'left');
+-		addText(innerX, 628, innerW, 'ALT + CLICK cycles through overlapping objects. The OBJECTS list selects a specific layer directly. Hold SHIFT for larger nudges; locked layers cannot be transformed.', 11, 0xFFBDB0C9, 'left');
+ 
+ 		addText(16, FlxG.height - 62, FlxG.width - 32,
+ 			'DRAG  Move object     ALT + CLICK  Select through overlapping objects     ARROWS  Nudge     Q / E  Scale     R  Rotate     Z / X  Opacity     CTRL + Z / Y  Undo / Redo     CTRL + S  Save',
+@@ -190,6 +225,7 @@
+ 		GUITransformManager.setPreviewBounds(targetState, LEFT_WIDTH, PANEL_TOP,
+ 			FlxG.width - LEFT_WIDTH - RIGHT_WIDTH, FlxG.height - PANEL_TOP - PANEL_BOTTOM);
+ 		refreshTargets();
++		savedSnapshot = GUITransformManager.capture(targetState);
+ 		super.create();
+ 	}
+ 
+@@ -230,7 +266,7 @@
+ 
+ 		if(updateEditorButtons())
+ 		{
+-			if(!superUpdated) super.update(elapsed);
++			if(subState == null && !superUpdated) super.update(elapsed);
+ 			return;
+ 		}
+ 		if(selected >= 0 && selected < targets.length && !isLocked())
+@@ -245,8 +281,10 @@
+ 		if(dragging && FlxG.mouse.justReleased)
+ 		{
+ 			dragging = false;
+-			if(dragHasChanged) changed = true;
++			dragCamera = null;
++			if(dragHasChanged) updateDirtyState();
+ 			dragHasChanged = false;
++			editRollbackSnapshot = null;
+ 			refreshSelection();
+ 		}
+ 
+@@ -262,8 +300,23 @@
+ 	{
+ 		if(selected < 0 || selected >= targets.length) return;
+ 		var sprite:FlxSprite = targets[selected].sprite;
+-		if(sprite != null && sprite.exists && sprite.active && sprite.animation != null && sprite.animation.curAnim != null)
++		if(sprite != null && sprite.exists && sprite.active && sprite.graphic != null && !sprite.graphic.isDestroyed && sprite.animation != null && sprite.animation.curAnim != null)
+ 			sprite.update(elapsed);
++	}
++
++	function openScreenWorkspace():Void
++	{
++		if(subState != null) return;
++		if(textInput != null) textInput.hasFocus = false;
++		try
++		{
++			openSubState(new GUIEditorState());
++		}
++		catch(error:Dynamic)
++		{
++			statusText.text = 'SCREEN LIBRARY FAILED TO OPEN  /  ' + Std.string(error);
++			trace('GUI Editor screen library open failed: ' + Std.string(error));
++		}
+ 	}
+ 
+ 	function addPanel(x:Float, y:Float, width:Float, height:Float, color:FlxColor):Void
+@@ -309,9 +362,24 @@
+ 			button.label.alpha = hovered ? 1 : 0.78;
+ 			if(hovered && FlxG.mouse.justPressed)
+ 			{
+-				FlxG.sound.play(Paths.sound('scrollMenu'), 0.25);
++				try
++				{
++					FlxG.sound.play(Paths.sound('scrollMenu'), 0.25);
++				}
++				catch(soundError:Dynamic)
++				{
++					trace('GUI Editor button sound failed: ' + Std.string(soundError));
++				}
+ 				var callback:Void->Void = cast button.callback;
+-				callback();
++				try
++				{
++					callback();
++				}
++				catch(error:Dynamic)
++				{
++					statusText.text = 'ACTION FAILED  /  ' + Std.string(error);
++					trace('GUI Editor action failed: ' + Std.string(error));
++				}
+ 				return true;
+ 			}
+ 		}
+@@ -320,7 +388,14 @@
+ 
+ 	function refreshTargets():Void
+ 	{
++		var selectedPath:String = selected >= 0 && selected < targets.length ? Std.string(targets[selected].path) : null;
+ 		targets = GUITransformManager.collect(targetState);
++		if(selectedPath != null)
++		{
++			selected = -1;
++			for(i in 0...targets.length)
++				if(Std.string(targets[i].path) == selectedPath) { selected = i; break; }
++		}
+ 		if(selected >= targets.length)
+ 			selected = targets.length - 1;
+ 		if(selected < 0 && targets.length > 0)
+@@ -336,6 +411,8 @@
+ 			}
+ 			if(selected < 0) selected = targets.length - 1;
+ 		}
++		if(selected >= 0 && selected < targets.length)
++			selectedCamera = GUITransformManager.getSpriteCamera(targets[selected].sprite);
+ 		var visibleRows:Int = layerPageSize();
+ 		var lastPageStart:Int = targets.length == 0 ? 0 : Std.int((targets.length - 1) / visibleRows) * visibleRows;
+ 		layerOffset = Std.int(Math.max(0, Math.min(layerOffset, lastPageStart)));
+@@ -352,7 +429,7 @@
+ 		layerRowBackgrounds = [];
+ 		layerIndices = [];
+ 
+-		var startY:Int = 292;
++		var startY:Int = 314;
+ 		var visibleRows:Int = layerPageSize();
+ 		var end:Int = Std.int(Math.min(targets.length, layerOffset + visibleRows));
+ 		for(i in layerOffset...end)
+@@ -379,12 +456,14 @@
+ 		}
+ 	}
+ 
+-	function selectTarget(index:Int):Void
++	function selectTarget(index:Int, camera:FlxCamera = null):Void
+ 	{
+ 		if(selected >= 0 && selected < targets.length && Std.isOfType(targets[selected].sprite, HealthIcon))
+ 			cast(targets[selected].sprite, HealthIcon).setLosingIcon(false);
+ 		iconLosingPreview = false;
+ 		selected = index;
++		selectedCamera = selected >= 0 && selected < targets.length
++			? (camera == null ? GUITransformManager.getSpriteCamera(targets[selected].sprite) : camera) : null;
+ 		ensureSelectedLayerVisible();
+ 		refreshSelection();
+ 	}
+@@ -407,7 +486,7 @@
+ 	function layerPageSize():Int
+ 	{
+ 		var availableBottom:Float = FlxG.height - PANEL_BOTTOM - 12;
+-		var rows:Int = Std.int(Math.floor((availableBottom - 22 - 292) / 25)) + 1;
++		var rows:Int = Std.int(Math.floor((availableBottom - 22 - 314) / 25)) + 1;
+ 		return Std.int(Math.max(1, rows));
+ 	}
+ 
+@@ -446,6 +525,7 @@
+ 		if(selected < 0 || selected >= targets.length)
+ 		{
+ 			layout = null;
++			selectedCamera = null;
+ 			detailsText.text = 'NOTHING SELECTED\n\nChoose an object from the canvas or hierarchy, or create a new text, shape, image, animated sprite or health icon.';
+ 			if(textInput != null && !textInput.hasFocus) textInput.text = '';
+ 			highlight.visible = false;
+@@ -455,10 +535,21 @@
+ 
+ 		layout = GUITransformManager.getLayout(targetState, targets[selected].path);
+ 		var sprite:FlxSprite = targets[selected].sprite;
++		if(sprite == null || !sprite.exists || sprite.frame == null || sprite.graphic == null || sprite.graphic.isDestroyed)
++		{
++			selected = -1;
++			layout = null;
++			selectedCamera = null;
++			detailsText.text = 'OBJECT NO LONGER AVAILABLE\n\nThe source sprite or its graphic was destroyed while the editor was open. Refresh the screen or select another object.';
++			hideSelectionIndicators();
++			if(refreshLayers) refreshLayerRows();
++			return;
++		}
+ 		var locked:Bool = isLocked();
+ 		var previewScale:Float = GUITransformManager.getPreviewScale(targetState);
+-		var logicalX:Float = GUITransformManager.previewToLogicalX(targetState, sprite.x, sprite.scrollFactor.x);
+-		var logicalY:Float = GUITransformManager.previewToLogicalY(targetState, sprite.y, sprite.scrollFactor.y);
++		var spriteCamera:FlxCamera = selectedCamera == null ? GUITransformManager.getSpriteCamera(sprite) : selectedCamera;
++		var logicalX:Float = GUITransformManager.previewToLogicalX(targetState, sprite.x, sprite.scrollFactor.x, spriteCamera);
++		var logicalY:Float = GUITransformManager.previewToLogicalY(targetState, sprite.y, sprite.scrollFactor.y, spriteCamera);
+ 		var width:Float = sprite.width / previewScale;
+ 		var height:Float = sprite.height / previewScale;
+ 		detailsText.text = shortLabel(targets[selected].label)
+@@ -482,33 +573,45 @@
+ 		refreshHighlight();
+ 	}
+ 
++	function hideSelectionIndicators():Void
++	{
++		highlight.visible = false;
++		for(edge in highlightEdges) edge.visible = false;
++		for(handle in highlightHandles) handle.visible = false;
++	}
++
+ 	function refreshHighlight():Void
+ 	{
+ 		if(selected < 0 || selected >= targets.length)
+ 		{
+-			highlight.visible = false;
+-			for(edge in highlightEdges) edge.visible = false;
+-			for(handle in highlightHandles) handle.visible = false;
++			hideSelectionIndicators();
+ 			return;
+ 		}
+ 		var sprite:FlxSprite = targets[selected].sprite;
+-		if(!sprite.visible)
+-		{
+-			highlight.visible = false;
+-			for(edge in highlightEdges) edge.visible = false;
+-			for(handle in highlightHandles) handle.visible = false;
+-			return;
+-		}
+-		var boundsX:Float = sprite.x - 3;
+-		var boundsY:Float = sprite.y - 3;
+-		var boundsW:Int = Std.int(Math.max(8, sprite.width + 6));
+-		var boundsH:Int = Std.int(Math.max(8, sprite.height + 6));
++		if(sprite == null || !sprite.exists || !sprite.visible || sprite.frame == null || sprite.graphic == null || sprite.graphic.isDestroyed)
++		{
++			hideSelectionIndicators();
++			return;
++		}
++		// Match the actual rendered quad, not the often-smaller collision hitbox.
++		// getScreenBounds includes frame dimensions, offset, origin, scale and angle;
++		// add the camera scroll back because the overlay shares the sprite's camera
++		// and scrollFactor and therefore needs world-space coordinates.
++		var spriteCamera:FlxCamera = selectedCamera == null ? GUITransformManager.getSpriteCamera(sprite) : selectedCamera;
++		var visualBounds = sprite.getScreenBounds(null, spriteCamera);
++		var cameraScrollX:Float = spriteCamera == null ? 0 : Std.int(spriteCamera.scroll.x * sprite.scrollFactor.x);
++		var cameraScrollY:Float = spriteCamera == null ? 0 : Std.int(spriteCamera.scroll.y * sprite.scrollFactor.y);
++		var boundsX:Float = visualBounds.x + cameraScrollX;
++		var boundsY:Float = visualBounds.y + cameraScrollY;
++		var boundsW:Int = Std.int(Math.max(8, visualBounds.width + 6));
++		var boundsH:Int = Std.int(Math.max(8, visualBounds.height + 6));
++		visualBounds.put();
+ 		var fillW:Int = boundsW;
+ 		var fillH:Int = boundsH;
+ 		if(Std.int(highlight.width) != fillW || Std.int(highlight.height) != fillH)
+ 			highlight.makeGraphic(fillW, fillH, 0x1A9B55FF);
+ 		highlight.setPosition(boundsX, boundsY);
+-		highlight.cameras = sprite.cameras;
++		highlight.cameras = spriteCamera == null ? null : [spriteCamera];
+ 		highlight.scrollFactor.set(sprite.scrollFactor.x, sprite.scrollFactor.y);
+ 		highlight.visible = true;
+ 		var edgeData:Array<Dynamic> = [
+@@ -524,7 +627,7 @@
+ 			if(Std.int(edge.width) != data.w || Std.int(edge.height) != data.h)
+ 				edge.makeGraphic(data.w, data.h, 0xFFFF4BD8);
+ 			edge.setPosition(data.x, data.y);
+-			edge.cameras = sprite.cameras;
++			edge.cameras = spriteCamera == null ? null : [spriteCamera];
+ 			edge.scrollFactor.set(sprite.scrollFactor.x, sprite.scrollFactor.y);
+ 			edge.visible = true;
+ 		}
+@@ -536,7 +639,7 @@
+ 		{
+ 			var handle:FlxSprite = highlightHandles[i];
+ 			handle.setPosition(handlePositions[i].x, handlePositions[i].y);
+-			handle.cameras = sprite.cameras;
++			handle.cameras = spriteCamera == null ? null : [spriteCamera];
+ 			handle.scrollFactor.set(sprite.scrollFactor.x, sprite.scrollFactor.y);
+ 			handle.visible = true;
+ 		}
+@@ -544,23 +647,36 @@
+ 
+ 	function handleTransformKeys():Void
+ 	{
+-		// Ctrl+Z / Ctrl+Y / Ctrl+S are editor commands. In particular, Ctrl+Z
+-		// must not also invoke the standalone Z opacity shortcut below.
+-		if(FlxG.keys.pressed.CONTROL)
+-			return;
+-		var modified:Bool = false;
++		// Ctrl+Z / Ctrl+Y / Ctrl+S are editor commands and must never leak into
++		// the single-key transform shortcuts.
++		if(FlxG.keys.pressed.CONTROL || layout == null || selected < 0 || selected >= targets.length)
++			return;
+ 		var step:Float = FlxG.keys.pressed.SHIFT ? 10 : 1;
+-		if(FlxG.keys.justPressed.LEFT) { beginEdit(); layout.x -= step; modified = true; }
+-		if(FlxG.keys.justPressed.RIGHT) { beginEdit(); layout.x += step; modified = true; }
+-		if(FlxG.keys.justPressed.UP) { beginEdit(); layout.y -= step; modified = true; }
+-		if(FlxG.keys.justPressed.DOWN) { beginEdit(); layout.y += step; modified = true; }
+-		if(FlxG.keys.justPressed.Q) { beginEdit(); layout.scaleX = Math.max(0.05, layout.scaleX - 0.05); layout.scaleY = Math.max(0.05, layout.scaleY - 0.05); modified = true; }
+-		if(FlxG.keys.justPressed.E) { beginEdit(); layout.scaleX = Math.min(8, layout.scaleX + 0.05); layout.scaleY = Math.min(8, layout.scaleY + 0.05); modified = true; }
+-		if(FlxG.keys.justPressed.R) { beginEdit(); layout.rotation += 5; modified = true; }
+-		if(FlxG.keys.justPressed.Z) { beginEdit(); layout.alpha = Math.max(0, layout.alpha - 0.05); modified = true; }
+-		if(FlxG.keys.justPressed.X) { beginEdit(); layout.alpha = Math.min(1, layout.alpha + 0.05); modified = true; }
+-		if(FlxG.keys.justPressed.H) toggleVisibility();
+-		if(modified) applyLayout();
++		var moveX:Float = (FlxG.keys.justPressed.RIGHT ? step : 0) - (FlxG.keys.justPressed.LEFT ? step : 0);
++		var moveY:Float = (FlxG.keys.justPressed.DOWN ? step : 0) - (FlxG.keys.justPressed.UP ? step : 0);
++		var scaleDelta:Float = (FlxG.keys.justPressed.E ? 0.05 : 0) - (FlxG.keys.justPressed.Q ? 0.05 : 0);
++		var rotationDelta:Float = FlxG.keys.justPressed.R ? 5 : 0;
++		var alphaDelta:Float = (FlxG.keys.justPressed.X ? 0.05 : 0) - (FlxG.keys.justPressed.Z ? 0.05 : 0);
++		var toggleVisible:Bool = FlxG.keys.justPressed.H;
++		var nextScaleX:Float = Math.max(0.05, Math.min(8, layout.scaleX + scaleDelta));
++		var nextScaleY:Float = Math.max(0.05, Math.min(8, layout.scaleY + scaleDelta));
++		var nextAlpha:Float = Math.max(0, Math.min(1, layout.alpha + alphaDelta));
++		var modified:Bool = moveX != 0 || moveY != 0 || nextScaleX != layout.scaleX
++			|| nextScaleY != layout.scaleY || rotationDelta != 0 || nextAlpha != layout.alpha || toggleVisible;
++		if(!modified) return;
++
++		// Capture one pre-edit state for all keys pressed in this frame. Previously
++		// each independent key branch pushed another identical undo snapshot.
++		beginEdit();
++		layout.x += moveX;
++		layout.y += moveY;
++		layout.scaleX = nextScaleX;
++		layout.scaleY = nextScaleY;
++		layout.rotation += rotationDelta;
++		layout.alpha = nextAlpha;
++		if(toggleVisible) layout.visible = !targets[selected].sprite.visible;
++		applyLayout();
++		if(toggleVisible) refreshLayerRows();
+ 	}
+ 
+ 	function beginCanvasGesture():Void
+@@ -569,11 +685,16 @@
+ 		// first topmost hit. Menu graphics frequently overlap, so Alt+click gives
+ 		// access to the layers underneath without changing normal click behavior.
+ 		var hitIndices:Array<Int> = [];
++		var hitCameras:Array<FlxCamera> = [];
+ 		for(i in 0...targets.length)
+ 		{
+ 			var index:Int = targets.length - 1 - i;
+-			if(hitTarget(targets[index], FlxG.mouse.x, FlxG.mouse.y))
++			var camera:FlxCamera = hitCameraForSprite(targets[index].sprite);
++			if(camera != null)
++			{
+ 				hitIndices.push(index);
++				hitCameras.push(camera);
++			}
+ 		}
+ 
+ 		if(hitIndices.length == 0)
+@@ -585,8 +706,8 @@
+ 		var hitChoice:Int = 0;
+ 		if(mode == 'Select' && FlxG.keys.pressed.ALT)
+ 		{
+-			var sameSpot:Bool = Math.abs(FlxG.mouse.x - lastCanvasPickX) <= 6
+-				&& Math.abs(FlxG.mouse.y - lastCanvasPickY) <= 6;
++			var sameSpot:Bool = Math.abs(FlxG.mouse.screenX - lastCanvasPickX) <= 6
++				&& Math.abs(FlxG.mouse.screenY - lastCanvasPickY) <= 6;
+ 			var sameHits:Bool = sameSpot && sameCanvasHitSet(hitIndices);
+ 
+ 			// The first Alt+click skips the topmost object. Repeated Alt+clicks
+@@ -596,8 +717,8 @@
+ 			else
+ 				lastCanvasPickChoice = hitIndices.length > 1 ? 1 : 0;
+ 
+-			lastCanvasPickX = FlxG.mouse.x;
+-			lastCanvasPickY = FlxG.mouse.y;
++			lastCanvasPickX = FlxG.mouse.screenX;
++			lastCanvasPickY = FlxG.mouse.screenY;
+ 			lastCanvasPickPaths = [];
+ 			for(index in hitIndices)
+ 				lastCanvasPickPaths.push(Std.string(targets[index].path));
+@@ -612,17 +733,22 @@
+ 		}
+ 
+ 		var selectedHit:Int = hitIndices[hitChoice];
+-		selectTarget(selectedHit);
++		var selectedHitCamera:FlxCamera = hitCameras[hitChoice];
++		selectTarget(selectedHit, selectedHitCamera);
+ 		if(mode == 'Select') return;
+ 		if(isLocked())
+ 		{
+ 			statusText.text = 'Selected layer is locked. Unlock it in Element Properties.';
+ 			return;
+ 		}
++		dragCamera = selectedHitCamera;
++		if(dragCamera == null) dragCamera = FlxG.camera;
++		if(dragCamera != null)
++			FlxG.mouse.getWorldPosition(dragCamera, dragMousePosition);
+ 		dragging = true;
+ 		dragHasChanged = false;
+-		dragStartX = FlxG.mouse.x;
+-		dragStartY = FlxG.mouse.y;
++		dragStartX = dragCamera == null ? FlxG.mouse.x : dragMousePosition.x;
++		dragStartY = dragCamera == null ? FlxG.mouse.y : dragMousePosition.y;
+ 		dragLayoutX = layout.x;
+ 		dragLayoutY = layout.y;
+ 		dragScaleX = layout.scaleX;
+@@ -650,21 +776,53 @@
+ 		lastCanvasPickChoice = 0;
+ 	}
+ 
+-	function hitTarget(target:Dynamic, x:Float, y:Float):Bool
+-	{
+-		var sprite:FlxSprite = target.sprite;
+-		// FlxMouse handles cameras and screen/world transforms more reliably than
+-		// comparing the mouse's world coordinates to a sprite's raw position.
+-		return sprite != null && sprite.exists && sprite.visible && FlxG.mouse.overlaps(sprite);
++	function hitTarget(target:Dynamic):Bool
++	{
++		return target != null && hitCameraForSprite(target.sprite) != null;
++	}
++
++	/** Return the camera actually under the pointer for this sprite, if any. */
++	function hitCameraForSprite(sprite:FlxSprite):FlxCamera
++	{
++		if(sprite == null || !sprite.exists || !sprite.visible || !sprite.alive || sprite.graphic == null || sprite.graphic.isDestroyed || sprite.frame == null)
++			return null;
++
++		// A null cameras array means Flixel draws the sprite through the global
++		// camera list. An explicit empty array means it has no assigned cameras.
++		var candidateCameras:Array<FlxCamera> = sprite.cameras == null ? FlxG.cameras.list : sprite.cameras;
++		if(candidateCameras == null || candidateCameras.length == 0)
++			return null;
++
++		for(camera in candidateCameras)
++		{
++			if(camera == null || !camera.exists || !camera.visible) continue;
++			// Test the rendered graphic, not FlxObject's collision hitbox. The
++			// transform API accounts for camera, scroll factor, frame size, offset,
++			// origin, scale and rotation, so text and offset-heavy sprites remain
++			// selectable across their visible bounds.
++			var pointerScreen:FlxPoint = FlxG.mouse.getScreenPosition(camera);
++			if(pointerScreen == null) continue;
++			var pixelPosition:FlxPoint = sprite.transformScreenToPixels(pointerScreen, camera);
++			var hit:Bool = pixelPosition != null && pixelPosition.x >= 0 && pixelPosition.y >= 0
++				&& pixelPosition.x < sprite.frameWidth && pixelPosition.y < sprite.frameHeight;
++			if(pixelPosition != null) pixelPosition.putWeak();
++			pointerScreen.putWeak();
++			if(hit) return camera;
++		}
++		return null;
+ 	}
+ 
+ 	function updateCanvasGesture():Void
+ 	{
+-		var screenDX:Float = FlxG.mouse.x - dragStartX;
+-		var screenDY:Float = FlxG.mouse.y - dragStartY;
++		if(dragCamera != null)
++			FlxG.mouse.getWorldPosition(dragCamera, dragMousePosition);
++		var worldDX:Float = (dragCamera == null ? FlxG.mouse.x : dragMousePosition.x) - dragStartX;
++		var worldDY:Float = (dragCamera == null ? FlxG.mouse.y : dragMousePosition.y) - dragStartY;
++		var cameraZoom:Float = dragCamera == null || dragCamera.zoom <= 0 ? 1 : dragCamera.zoom;
++		var screenDX:Float = worldDX * cameraZoom;
+ 		var previewScale:Float = GUITransformManager.getPreviewScale(targetState);
+-		var dx:Float = screenDX / previewScale;
+-		var dy:Float = screenDY / previewScale;
++		var dx:Float = worldDX / previewScale;
++		var dy:Float = worldDY / previewScale;
+ 		if(!dragHasChanged && (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5))
+ 		{
+ 			beginEdit();
+@@ -687,22 +845,76 @@
+ 
+ 	function beginEdit():Void
+ 	{
+-		undoStack.push(GUITransformManager.capture(targetState));
++		// Preserve complete history state so a failed edit can roll back even when
++		// the 80-entry limit would otherwise have shifted the oldest undo record.
++		editRollbackSnapshot = GUITransformManager.capture(targetState);
++		editRollbackUndo = undoStack.copy();
++		editRollbackRedo = redoStack.copy();
++		editRollbackDirty = changed;
++		undoStack.push(editRollbackSnapshot);
+ 		if(undoStack.length > 80)
+ 			undoStack.shift();
+ 		redoStack = [];
+ 		changed = true;
+ 	}
+ 
+-	function applyLayout():Void
++	function updateDirtyState():Void
++	{
++		changed = savedSnapshot == null || GUITransformManager.capture(targetState) != savedSnapshot;
++	}
++
++	function restoreSelectionPath(path:String):Void
++	{
++		if(path != null)
++		{
++			for(i in 0...targets.length)
++				if(Std.string(targets[i].path) == path) { selected = i; break; }
++		}
++		if(selected >= targets.length) selected = targets.length - 1;
++		selectedCamera = selected >= 0 && selected < targets.length
++			? GUITransformManager.getSpriteCamera(targets[selected].sprite) : null;
++		ensureSelectedLayerVisible();
++	}
++
++	function applyLayout():Bool
+ 	{
+ 		if(layout == null || selected < 0 || selected >= targets.length)
+-			return;
+-		GUITransformManager.setLayout(targetState, targets[selected].path, layout);
+-		GUITransformManager.apply(targetState);
+-		changed = true;
+-		refreshSelection(false);
+-		statusText.text = 'Unsaved changes — ' + shortLabel(targets[selected].label);
++			return false;
++		var selectedPath:String = Std.string(targets[selected].path);
++		try
++		{
++			GUITransformManager.setLayout(targetState, selectedPath, layout);
++			GUITransformManager.apply(targetState);
++			updateDirtyState();
++			refreshSelection(false);
++			statusText.text = changed ? 'Unsaved changes — ' + shortLabel(targets[selected].label) : 'Changes match the last saved layout.';
++			return true;
++		}
++		catch(error:Dynamic)
++		{
++			if(editRollbackSnapshot != null)
++			{
++				try
++				{
++					GUITransformManager.restore(targetState, editRollbackSnapshot);
++				}
++				catch(rollbackError:Dynamic)
++				{
++					trace('GUI transform rollback failed: ' + Std.string(rollbackError));
++				}
++				undoStack = editRollbackUndo.copy();
++				redoStack = editRollbackRedo.copy();
++				changed = editRollbackDirty;
++				targets = GUITransformManager.collect(targetState);
++				restoreSelectionPath(selectedPath);
++				editRollbackSnapshot = null;
++				if(dragging) { dragging = false; dragHasChanged = false; dragCamera = null; }
++				refreshSelection();
++			}
++			statusText.text = 'EDIT FAILED — ' + Std.string(error);
++			trace('GUI Editor transform failed: ' + Std.string(error));
++			return false;
++		}
+ 	}
+ 
+ 	function applyTextOrContent():Void
+@@ -715,7 +927,7 @@
+ 			var selectedPath:String = targets[selected].path;
+ 			beginEdit();
+ 			layout.text = textInput.text;
+-			applyLayout();
++			if(!applyLayout()) return;
+ 			// Text rows use their contents as the visible hierarchy label. Recollect
+ 			// after editing so the object list does not keep the previous text label.
+ 			targets = GUITransformManager.collect(targetState);
+@@ -804,11 +1016,16 @@
+ 
+ 	function addElement(kind:String, baseName:String, value:String):Void
+ 	{
++		var beforeSnapshot:String = GUITransformManager.capture(targetState);
++		var previousDirty:Bool = changed;
++		var previousRedo:Array<String> = redoStack.copy();
++		var previousUndo:Array<String> = undoStack.copy();
++		beginEdit();
+ 		try
+ 		{
+-			beginEdit();
+ 			var name:String = nextElementName(baseName);
+ 			var path:String = GUITransformManager.createElement(targetState, kind, name, value, FlxG.width * 0.42, FlxG.height * 0.42);
++			var assetError:String = GUITransformManager.lastAssetError;
+ 			GUITransformManager.apply(targetState);
+ 			targets = GUITransformManager.collect(targetState);
+ 			for(i in 0...targets.length)
+@@ -821,10 +1038,28 @@
+ 			}
+ 			ensureSelectedLayerVisible();
+ 			refreshSelection();
+-			statusText.text = 'Created ' + name + '. Save to keep it in this mod GUI layout.';
++			updateDirtyState();
++			editRollbackSnapshot = null;
++			statusText.text = assetError == null
++				? 'Created ' + name + '. Save to keep it in this mod GUI layout.'
++				: 'Created a placeholder for ' + name + '. Asset load failed: ' + assetError;
+ 		}
+ 		catch(error:Dynamic)
+ 		{
++			try
++			{
++				GUITransformManager.restore(targetState, beforeSnapshot);
++			}
++			catch(rollbackError:Dynamic)
++			{
++				trace('GUI element creation rollback failed: ' + Std.string(rollbackError));
++			}
++			undoStack = previousUndo;
++			redoStack = previousRedo;
++			changed = previousDirty;
++			targets = GUITransformManager.collect(targetState);
++			ensureSelectedLayerVisible();
++			refreshSelection();
+ 			statusText.text = 'Could not create element: ' + Std.string(error);
+ 		}
+ 	}
+@@ -837,14 +1072,52 @@
+ 			statusText.text = 'This layer is locked. Unlock it before deleting.';
+ 			return;
+ 		}
++		var path:String = targets[selected].path;
++		var sprite:FlxSprite = targets[selected].sprite;
++		var existing:Dynamic = GUITransformManager.getLayout(targetState, path);
++		if(sprite != null && !sprite.visible && existing != null && existing.visible == false && existing.created == null)
++		{
++			statusText.text = 'This original game layer is already hidden.';
++			return;
++		}
++
++		var beforeSnapshot:String = GUITransformManager.capture(targetState);
++		var previousDirty:Bool = changed;
++		var previousRedo:Array<String> = redoStack.copy();
++		var previousUndo:Array<String> = undoStack.copy();
+ 		beginEdit();
+-		GUITransformManager.deleteElement(targetState, targets[selected].path);
+-		targets = GUITransformManager.collect(targetState);
+-		selected = Std.int(Math.min(selected, targets.length - 1));
+-		ensureSelectedLayerVisible();
+-		GUITransformManager.apply(targetState);
+-		refreshSelection();
+-		statusText.text = 'Element removed / hidden. Ctrl+Z restores it.';
++		try
++		{
++			if(!GUITransformManager.deleteElement(targetState, path))
++				throw 'The selected object could not be removed.';
++			targets = GUITransformManager.collect(targetState);
++			selected = Std.int(Math.min(selected, targets.length - 1));
++			ensureSelectedLayerVisible();
++			GUITransformManager.apply(targetState);
++			refreshSelection();
++			updateDirtyState();
++			editRollbackSnapshot = null;
++			statusText.text = 'Element removed / hidden. Ctrl+Z restores it.';
++		}
++		catch(error:Dynamic)
++		{
++			try
++			{
++				GUITransformManager.restore(targetState, beforeSnapshot);
++			}
++			catch(rollbackError:Dynamic)
++			{
++				trace('GUI delete rollback failed: ' + Std.string(rollbackError));
++			}
++			undoStack = previousUndo;
++			redoStack = previousRedo;
++			changed = previousDirty;
++			targets = GUITransformManager.collect(targetState);
++			selected = Std.int(Math.min(selected, targets.length - 1));
++			ensureSelectedLayerVisible();
++			refreshSelection();
++			statusText.text = 'Delete failed: ' + Std.string(error);
++		}
+ 	}
+ 
+ 	function adjustPosition(dx:Float, dy:Float):Void
+@@ -856,9 +1129,12 @@
+ 	function adjustScale(dx:Float, dy:Float):Void
+ 	{
+ 		if(!canEditSelected()) return;
++		var nextX:Float = Math.max(0.05, Math.min(8, layout.scaleX + dx));
++		var nextY:Float = Math.max(0.05, Math.min(8, layout.scaleY + dy));
++		if(nextX == layout.scaleX && nextY == layout.scaleY) return;
+ 		beginEdit();
+-		layout.scaleX = Math.max(0.05, Math.min(8, layout.scaleX + dx));
+-		layout.scaleY = Math.max(0.05, Math.min(8, layout.scaleY + dy));
++		layout.scaleX = nextX;
++		layout.scaleY = nextY;
+ 		applyLayout();
+ 	}
+ 
+@@ -871,15 +1147,19 @@
+ 	function adjustAlpha(amount:Float):Void
+ 	{
+ 		if(!canEditSelected()) return;
+-		beginEdit(); layout.alpha = Math.max(0, Math.min(1, layout.alpha + amount)); applyLayout();
++		var nextAlpha:Float = Math.max(0, Math.min(1, layout.alpha + amount));
++		if(nextAlpha == layout.alpha) return;
++		beginEdit(); layout.alpha = nextAlpha; applyLayout();
+ 	}
+ 
+ 	function adjustTextSize(amount:Int):Void
+ 	{
+ 		if(!canEditSelected() || !Std.isOfType(targets[selected].sprite, FlxText)) return;
++		var text:FlxText = cast targets[selected].sprite;
++		var nextSize:Int = Std.int(Math.max(8, Math.min(160, (layout.textSize == null ? text.size : layout.textSize) + amount)));
++		if(nextSize == (layout.textSize == null ? text.size : layout.textSize)) return;
+ 		beginEdit();
+-		var text:FlxText = cast targets[selected].sprite;
+-		layout.textSize = Std.int(Math.max(8, Math.min(160, (layout.textSize == null ? text.size : layout.textSize) + amount)));
++		layout.textSize = nextSize;
+ 		applyLayout();
+ 	}
+ 
+@@ -920,11 +1200,13 @@
+ 	function toggleLock():Void
+ 	{
+ 		if(selected < 0 || selected >= targets.length) return;
++		var lockNow:Bool = !isLocked();
+ 		beginEdit();
+-		layout.locked = !isLocked();
+-		GUITransformManager.setLayout(targetState, targets[selected].path, layout);
+-		refreshSelection();
+-		statusText.text = isLocked() ? 'Layer locked.' : 'Layer unlocked.';
++		layout.locked = lockNow;
++		// Use the same transaction / rollback path as every other inspector edit.
++		// A failed manager write must not leave a phantom undo entry or dirty state.
++		if(!applyLayout()) return;
++		statusText.text = lockNow ? 'Layer locked.' : 'Layer unlocked.';
+ 	}
+ 
+ 	function previewAnimation():Void
+@@ -972,27 +1254,76 @@
+ 	function undo():Void
+ 	{
+ 		if(undoStack.length == 0) return;
+-		redoStack.push(GUITransformManager.capture(targetState));
+-		GUITransformManager.restore(targetState, undoStack.pop());
+-		targets = GUITransformManager.collect(targetState);
+-		selected = Std.int(Math.min(selected, targets.length - 1));
+-		ensureSelectedLayerVisible();
+-		changed = true;
+-		refreshSelection();
+-		statusText.text = 'Undo applied.';
++		var beforeSnapshot:String = GUITransformManager.capture(targetState);
++		var selectedPath:String = selected >= 0 && selected < targets.length ? Std.string(targets[selected].path) : null;
++		var previousUndo:Array<String> = undoStack.copy();
++		var previousRedo:Array<String> = redoStack.copy();
++		var snapshot:String = undoStack.pop();
++		try
++		{
++			GUITransformManager.restore(targetState, snapshot);
++			redoStack.push(beforeSnapshot);
++			targets = GUITransformManager.collect(targetState);
++			restoreSelectionPath(selectedPath);
++			updateDirtyState();
++			refreshSelection();
++			statusText.text = 'Undo applied.';
++		}
++		catch(error:Dynamic)
++		{
++			undoStack = previousUndo;
++			redoStack = previousRedo;
++			try
++			{
++				GUITransformManager.restore(targetState, beforeSnapshot);
++			}
++			catch(rollbackError:Dynamic)
++			{
++				trace('GUI undo rollback failed: ' + Std.string(rollbackError));
++			}
++			targets = GUITransformManager.collect(targetState);
++			restoreSelectionPath(selectedPath);
++			refreshSelection();
++			statusText.text = 'Undo failed: ' + Std.string(error);
++		}
+ 	}
+ 
+ 	function redo():Void
+ 	{
+ 		if(redoStack.length == 0) return;
+-		undoStack.push(GUITransformManager.capture(targetState));
+-		GUITransformManager.restore(targetState, redoStack.pop());
+-		targets = GUITransformManager.collect(targetState);
+-		selected = Std.int(Math.min(selected, targets.length - 1));
+-		ensureSelectedLayerVisible();
+-		changed = true;
+-		refreshSelection();
+-		statusText.text = 'Redo applied.';
++		var beforeSnapshot:String = GUITransformManager.capture(targetState);
++		var selectedPath:String = selected >= 0 && selected < targets.length ? Std.string(targets[selected].path) : null;
++		var previousUndo:Array<String> = undoStack.copy();
++		var previousRedo:Array<String> = redoStack.copy();
++		var snapshot:String = redoStack.pop();
++		try
++		{
++			GUITransformManager.restore(targetState, snapshot);
++			undoStack.push(beforeSnapshot);
++			if(undoStack.length > 80) undoStack.shift();
++			targets = GUITransformManager.collect(targetState);
++			restoreSelectionPath(selectedPath);
++			updateDirtyState();
++			refreshSelection();
++			statusText.text = 'Redo applied.';
++		}
++		catch(error:Dynamic)
++		{
++			undoStack = previousUndo;
++			redoStack = previousRedo;
++			try
++			{
++				GUITransformManager.restore(targetState, beforeSnapshot);
++			}
++			catch(rollbackError:Dynamic)
++			{
++				trace('GUI redo rollback failed: ' + Std.string(rollbackError));
++			}
++			targets = GUITransformManager.collect(targetState);
++			restoreSelectionPath(selectedPath);
++			refreshSelection();
++			statusText.text = 'Redo failed: ' + Std.string(error);
++		}
+ 	}
+ 
+ 	function saveChanges():Void
+@@ -1000,21 +1331,39 @@
+ 		try
+ 		{
+ 			GUITransformManager.save(targetState);
++			savedSnapshot = GUITransformManager.capture(targetState);
+ 			changed = false;
+ 			statusText.text = 'Saved GUI layout. Existing mod layouts are backed up as .bak.';
++		}
++		catch(error:Dynamic)
++		{
++			statusText.text = 'Save failed: ' + Std.string(error);
++			return;
++		}
++		// Confirmation audio and inspector refresh happen after the durable save.
++		// Their failure must never misreport a successfully committed file as lost.
++		try
++		{
+ 			FlxG.sound.play(Paths.sound('confirmMenu'), 0.5);
++		}
++		catch(soundError:Dynamic)
++		{
++			trace('GUI layout saved, but confirmation sound failed: ' + Std.string(soundError));
++		}
++		try
++		{
+ 			refreshSelection();
+ 		}
+-		catch(error:Dynamic)
+-		{
+-			statusText.text = 'Save failed: ' + Std.string(error);
++		catch(refreshError:Dynamic)
++		{
++			trace('GUI layout saved, but inspector refresh failed: ' + Std.string(refreshError));
+ 		}
+ 	}
+ 
+ 	function overEditorPanels():Bool
+ 	{
+-		var x:Float = FlxG.mouse.x;
+-		var y:Float = FlxG.mouse.y;
++		var x:Float = FlxG.mouse.screenX;
++		var y:Float = FlxG.mouse.screenY;
+ 		return y < PANEL_TOP || y > FlxG.height - PANEL_BOTTOM || x < LEFT_WIDTH || x > FlxG.width - RIGHT_WIDTH;
+ 	}
+ 
+@@ -1030,9 +1379,23 @@
+ 		// underlying game screen after the editor closes.
+ 		if(selected >= 0 && selected < targets.length && Std.isOfType(targets[selected].sprite, HealthIcon))
+ 			cast(targets[selected].sprite, HealthIcon).setLosingIcon(false);
+-		GUITransformManager.clearPreviewBounds(targetState);
+ 		editorClosed = true;
+-		if(closeHandler != null) closeHandler();
++		try
++		{
++			GUITransformManager.clearPreviewBounds(targetState);
++		}
++		catch(previewError:Dynamic)
++		{
++			trace('GUI Editor preview cleanup failed: ' + Std.string(previewError));
++		}
++		try
++		{
++			if(closeHandler != null) closeHandler();
++		}
++		catch(parentError:Dynamic)
++		{
++			trace('GUI Editor parent restore failed: ' + Std.string(parentError));
++		}
+ 		GUITransformManager.editorOpen = false;
+ 		close();
+ 	}
+@@ -1043,10 +1406,38 @@
+ 		// release the global editor flag and restore any temporary preview state.
+ 		if(!editorClosed)
+ 		{
++			// State transitions outside the editor's Exit button should not silently
++			// discard dirty layout edits. closeEditor already saves explicitly; this
++			// is the last-resort path for parent-state teardown.
++			if(changed && targetState != null)
++			{
++				try
++				{
++					GUITransformManager.save(targetState);
++				}
++				catch(saveError:Dynamic)
++				{
++					trace('GUI Editor could not save during state teardown: ' + Std.string(saveError));
++				}
++			}
+ 			if(selected >= 0 && selected < targets.length && Std.isOfType(targets[selected].sprite, HealthIcon))
+ 				cast(targets[selected].sprite, HealthIcon).setLosingIcon(false);
+-			if(targetState != null) GUITransformManager.clearPreviewBounds(targetState);
+-			if(closeHandler != null) closeHandler();
++			try
++			{
++				if(targetState != null) GUITransformManager.clearPreviewBounds(targetState);
++			}
++			catch(previewError:Dynamic)
++			{
++				trace('GUI Editor preview cleanup failed during destroy: ' + Std.string(previewError));
++			}
++			try
++			{
++				if(closeHandler != null) closeHandler();
++			}
++			catch(parentError:Dynamic)
++			{
++				trace('GUI Editor parent restore failed during destroy: ' + Std.string(parentError));
++			}
+ 			GUITransformManager.editorOpen = false;
+ 			editorClosed = true;
+ 		}
+--- a/source/states/editors/MasterEditorMenu.hx
++++ b/source/states/editors/MasterEditorMenu.hx
+@@ -18,8 +18,7 @@
+ 		'Dialogue Editor',
+ 		'Dialogue Portrait Editor',
+ 		'Note Splash Debug',
+-		'GUI Editor',
+-		'GUI Screen Workspace'
++		'GUI Editor'
+ 	];
+ 	private var grpTexts:FlxTypedGroup<Alphabet>;
+ 	private var directories:Array<String> = [null];
+@@ -52,7 +51,7 @@
+ 			grpTexts.add(leText);
+ 			leText.snapToPosition();
+ 		}
+-		
++
+ 		#if MODS_ALLOWED
+ 		var textBG:FlxSprite = new FlxSprite(0, FlxG.height - 42).makeGraphic(FlxG.width, 42, 0xFF000000);
+ 		textBG.alpha = 0.6;
+@@ -62,7 +61,7 @@
+ 		directoryTxt.setFormat(Paths.font("vcr.ttf"), 32, FlxColor.WHITE, CENTER);
+ 		directoryTxt.scrollFactor.set();
+ 		add(directoryTxt);
+-		
++
+ 		for (folder in Mods.getModDirectories())
+ 		{
+ 			directories.push(folder);
+@@ -124,13 +123,11 @@
+ 				case 'GUI Editor':
+ 					GUITransformManager.pendingEditorOpen = true;
+ 					MusicBeatState.switchState(new MainMenuState());
+-				case 'GUI Screen Workspace':
+-					MusicBeatState.switchState(new GUIEditorState());
+ 			}
+ 			FlxG.sound.music.volume = 0;
+ 			FreeplayState.destroyFreeplayVocals();
+ 		}
+-		
++
+ 		var bullShit:Int = 0;
+ 		for (item in grpTexts.members)
+ 		{
+@@ -172,7 +169,7 @@
+ 			curDirectory = directories.length - 1;
+ 		if(curDirectory >= directories.length)
+ 			curDirectory = 0;
+-	
++
+ 		WeekData.setDirectoryFromWeek();
+ 		if(directories[curDirectory] == null || directories[curDirectory].length < 1)
+ 			directoryTxt.text = '< No Mod Directory Loaded >';
