@@ -354,7 +354,8 @@ class StageEditorState extends MusicBeatState
 	{
 		var defaults = StageData.dummy();
 		if(stageJson.directory == null) stageJson.directory = defaults.directory;
-		if(stageJson.defaultZoom <= 0 || Math.isNaN(stageJson.defaultZoom)) stageJson.defaultZoom = defaults.defaultZoom;
+		stageJson.defaultZoom = numberOr(stageJson.defaultZoom, defaults.defaultZoom);
+		if(stageJson.defaultZoom <= 0) stageJson.defaultZoom = defaults.defaultZoom;
 		if(stageJson.stageUI == null) stageJson.stageUI = '';
 		if(stageJson.boyfriend == null || stageJson.boyfriend.length < 2) stageJson.boyfriend = defaults.boyfriend.copy();
 		if(stageJson.girlfriend == null || stageJson.girlfriend.length < 2) stageJson.girlfriend = defaults.girlfriend.copy();
@@ -362,7 +363,19 @@ class StageEditorState extends MusicBeatState
 		if(stageJson.camera_boyfriend == null || stageJson.camera_boyfriend.length < 2) stageJson.camera_boyfriend = [0, 0];
 		if(stageJson.camera_girlfriend == null || stageJson.camera_girlfriend.length < 2) stageJson.camera_girlfriend = [0, 0];
 		if(stageJson.camera_opponent == null || stageJson.camera_opponent.length < 2) stageJson.camera_opponent = [0, 0];
-		if(stageJson.camera_speed == null || Math.isNaN(stageJson.camera_speed)) stageJson.camera_speed = 1;
+		stageJson.boyfriend[0] = numberOr(stageJson.boyfriend[0], defaults.boyfriend[0]);
+		stageJson.boyfriend[1] = numberOr(stageJson.boyfriend[1], defaults.boyfriend[1]);
+		stageJson.girlfriend[0] = numberOr(stageJson.girlfriend[0], defaults.girlfriend[0]);
+		stageJson.girlfriend[1] = numberOr(stageJson.girlfriend[1], defaults.girlfriend[1]);
+		stageJson.opponent[0] = numberOr(stageJson.opponent[0], defaults.opponent[0]);
+		stageJson.opponent[1] = numberOr(stageJson.opponent[1], defaults.opponent[1]);
+		stageJson.camera_boyfriend[0] = numberOr(stageJson.camera_boyfriend[0], 0);
+		stageJson.camera_boyfriend[1] = numberOr(stageJson.camera_boyfriend[1], 0);
+		stageJson.camera_girlfriend[0] = numberOr(stageJson.camera_girlfriend[0], 0);
+		stageJson.camera_girlfriend[1] = numberOr(stageJson.camera_girlfriend[1], 0);
+		stageJson.camera_opponent[0] = numberOr(stageJson.camera_opponent[0], 0);
+		stageJson.camera_opponent[1] = numberOr(stageJson.camera_opponent[1], 0);
+		stageJson.camera_speed = numberOr(stageJson.camera_speed, 1);
 		if(Reflect.field(stageJson, 'hide_girlfriend') == null) stageJson.hide_girlfriend = false;
 		if(stageJson.objects == null) stageJson.objects = [];
 
@@ -406,7 +419,7 @@ class StageEditorState extends MusicBeatState
 		if(directoryInput != null) directoryInput.text = stageJson.directory;
 		if(stageUIInput != null) stageUIInput.text = stageJson.stageUI;
 		if(zoomStepper != null) zoomStepper.value = stageJson.defaultZoom;
-		if(cameraSpeedStepper != null) cameraSpeedStepper.value = stageJson.camera_speed;
+		if(cameraSpeedStepper != null) cameraSpeedStepper.value = numberOr(stageJson.camera_speed, 1);
 		if(hideGirlfriendCheckbox != null) hideGirlfriendCheckbox.checked = stageJson.hide_girlfriend;
 		if(pixelStageCheckbox != null) pixelStageCheckbox.checked = stageJson.isPixelStage == true;
 		updateCurrentLevel();
@@ -528,7 +541,7 @@ class StageEditorState extends MusicBeatState
 		}
 	}
 
-	function actorPositionField(actor:String):Array<Float>
+	function actorPositionField(actor:String):Array<Dynamic>
 	{
 		return switch(actor)
 		{
@@ -538,7 +551,7 @@ class StageEditorState extends MusicBeatState
 		};
 	}
 
-	function actorCameraField(actor:String):Array<Float>
+	function actorCameraField(actor:String):Array<Dynamic>
 	{
 		return switch(actor)
 		{
@@ -574,10 +587,10 @@ class StageEditorState extends MusicBeatState
 		characterInput.text = getCharacterId(selectedActor);
 		var position = actorPositionField(selectedActor);
 		var camera = actorCameraField(selectedActor);
-		actorXStepper.value = position[0];
-		actorYStepper.value = position[1];
-		cameraXStepper.value = camera[0];
-		cameraYStepper.value = camera[1];
+		actorXStepper.value = numberOr(position[0], 0);
+		actorYStepper.value = numberOr(position[1], 0);
+		cameraXStepper.value = numberOr(camera[0], 0);
+		cameraYStepper.value = numberOr(camera[1], 0);
 	}
 
 	function refreshObjectControls():Void
@@ -597,8 +610,8 @@ class StageEditorState extends MusicBeatState
 			selectedActor = actor;
 			refreshActorControls();
 			var pos = actorPositionField(actor);
-			objectXStepper.value = pos[0];
-			objectYStepper.value = pos[1];
+			objectXStepper.value = numberOr(pos[0], 0);
+			objectYStepper.value = numberOr(pos[1], 0);
 			objectScaleXStepper.value = 1;
 			objectScaleYStepper.value = 1;
 			objectScrollXStepper.value = 1;
@@ -819,7 +832,7 @@ class StageEditorState extends MusicBeatState
 
 	function updateActorPosition():Void
 	{
-		var position:Array<Float> = actorPositionField(selectedActor);
+		var position:Array<Dynamic> = actorPositionField(selectedActor);
 		position[0] = actorXStepper.value;
 		position[1] = actorYStepper.value;
 		var actor:Character = actorSprites.get(selectedActor);
@@ -829,7 +842,7 @@ class StageEditorState extends MusicBeatState
 
 	function updateActorCamera():Void
 	{
-		var camera:Array<Float> = actorCameraField(selectedActor);
+		var camera:Array<Dynamic> = actorCameraField(selectedActor);
 		camera[0] = cameraXStepper.value;
 		camera[1] = cameraYStepper.value;
 	}
