@@ -609,7 +609,10 @@ class GUIEditorSubState extends MusicBeatSubstate
 		var fillW:Int = boundsW;
 		var fillH:Int = boundsH;
 		if(Std.int(highlight.width) != fillW || Std.int(highlight.height) != fillH)
-			highlight.makeGraphic(fillW, fillH, 0x1A9B55FF);
+		{
+			highlight.setGraphicSize(fillW, fillH);
+			highlight.updateHitbox();
+		}
 		highlight.setPosition(boundsX, boundsY);
 		highlight.cameras = spriteCamera == null ? null : [spriteCamera];
 		highlight.scrollFactor.set(sprite.scrollFactor.x, sprite.scrollFactor.y);
@@ -625,7 +628,10 @@ class GUIEditorSubState extends MusicBeatSubstate
 			var edge:FlxSprite = highlightEdges[i];
 			var data:Dynamic = edgeData[i];
 			if(Std.int(edge.width) != data.w || Std.int(edge.height) != data.h)
-				edge.makeGraphic(data.w, data.h, 0xFFFF4BD8);
+			{
+				edge.setGraphicSize(data.w, data.h);
+				edge.updateHitbox();
+			}
 			edge.setPosition(data.x, data.y);
 			edge.cameras = spriteCamera == null ? null : [spriteCamera];
 			edge.scrollFactor.set(sprite.scrollFactor.x, sprite.scrollFactor.y);
@@ -840,7 +846,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 			case 'Rotate':
 				layout.rotation = dragStartRotation + screenDX;
 		}
-		applyLayout();
+		applyLayout(false);
 	}
 
 	function beginEdit():Void
@@ -876,7 +882,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 		ensureSelectedLayerVisible();
 	}
 
-	function applyLayout():Bool
+	function applyLayout(checkDirty:Bool = true):Bool
 	{
 		if(layout == null || selected < 0 || selected >= targets.length)
 			return false;
@@ -885,7 +891,7 @@ class GUIEditorSubState extends MusicBeatSubstate
 		{
 			GUITransformManager.setLayout(targetState, selectedPath, layout);
 			GUITransformManager.apply(targetState);
-			updateDirtyState();
+			if(checkDirty) updateDirtyState();
 			refreshSelection(false);
 			statusText.text = changed ? 'Unsaved changes — ' + shortLabel(targets[selected].label) : 'Changes match the last saved layout.';
 			return true;

@@ -3,6 +3,7 @@
 #
 # REMINDER THAT YOU NEED HAXE INSTALLED PRIOR TO USING THIS
 # https://haxe.org/download/version/4.2.5/
+set -e
 haxelib install lime 8.1.2
 haxelib install openfl 9.2.2
 haxelib install flixel 5.6.2

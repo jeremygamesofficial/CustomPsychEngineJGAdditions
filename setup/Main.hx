@@ -20,21 +20,40 @@ class Main {
 		final libs:Array<Library> = Json.parse(File.getContent('./hmm.json')).dependencies;
 
 		// now we loop through the data we currently have
+		var failed:Bool = false;
 		for (data in libs) {
-			// and install the libraries, based on their type
+			var args:Array<String> = ["--quiet"];
 			switch (data.type) {
 				case "install", "haxelib": // for libraries only available in the haxe package manager
-					var version:String = data.version == null ? "" : data.version;
-					Sys.command('haxelib --quiet install ${data.name} ${version}');
-				case "git": // for libraries that contain git repositories
+					args.push("install");
+					args.push(data.name);
+					if (data.version != null && data.version.length > 0)
+						args.push(data.version);
+				case "git":
+					args.push("git");
+					args.push(data.name);
+					args.push(data.url);
 					var ref:String = data.ref == null ? "" : data.ref;
-					Sys.command('haxelib --quiet git ${data.name} ${data.url} ${data.ref}');
+					if (ref.length > 0)
+						args.push(ref);
 				default: // and finally, throw an error if the library has no type
 					Sys.println('[PSYCH ENGINE SETUP]: Unable to resolve library of type "${data.type}" for library "${data.name}"');
+					failed = true;
+					continue;
+			}
+
+			try {
+				var exitCode:Int = Sys.command("haxelib", args);
+				if (exitCode != 0) {
+					Sys.println('[PSYCH ENGINE SETUP]: Failed to install "${data.name}" (haxelib exited with code $exitCode).');
+					failed = true;
+				}
+			} catch (error:Dynamic) {
+				Sys.println('[PSYCH ENGINE SETUP]: Failed to run haxelib for "${data.name}": ${Std.string(error)}');
+				failed = true;
 			}
 		}
 
-		// after the loop, we can leave
-		Sys.exit(0);
+		Sys.exit(failed ? 1 : 0);
 	}
 }
