@@ -11,7 +11,27 @@ typedef NoteSplashConfig = {
 	anim:String,
 	minFps:Int,
 	maxFps:Int,
-	offsets:Array<Array<Float>>
+	offsets:Array<Array<Float>>,
+	@:optional var animations:Map<String, NoteSplashAnim>,
+	@:optional var scale:Float,
+	@:optional var allowRGB:Bool,
+	@:optional var allowPixel:Bool,
+	@:optional var rgb:Array<Null<NoteSplashRGB>>
+}
+
+typedef NoteSplashAnim = {
+	name:String,
+	noteData:Int,
+	prefix:String,
+	indices:Array<Int>,
+	offsets:Array<Float>,
+	fps:Array<Int>
+}
+
+typedef NoteSplashRGB = {
+	r:Null<Int>,
+	g:Null<Int>,
+	b:Null<Int>
 }
 
 class NoteSplash extends FlxSprite
@@ -77,17 +97,121 @@ class NoteSplash extends FlxSprite
 			}
 			else tempShader = Note.globalRgbShaders[direction];
 		}
+		if(tempShader != null && config != null && config.rgb != null)
+		{
+			var customShader:RGBPalette = new RGBPalette();
+			customShader.r = tempShader.r;
+			customShader.g = tempShader.g;
+			customShader.b = tempShader.b;
+			customShader.mult = tempShader.mult;
+			var defaultColors:Array<FlxColor> = ClientPrefs.data.arrowRGB[direction];
+			if(PlayState.isPixelStage)
+				defaultColors = ClientPrefs.data.arrowRGBPixel[direction];
+			var colorCount:Int = config.rgb.length < 3 ? config.rgb.length : 3;
+			for(i in 0...colorCount)
+			{
+				var rgb = config.rgb[i];
+				if(rgb == null)
+				{
+					if(i == 0) customShader.r = defaultColors[0];
+					else if(i == 1) customShader.g = defaultColors[1];
+					else customShader.b = defaultColors[2];
+					continue;
+				}
+				var color:FlxColor = FlxColor.fromRGB(
+					rgb.r != null && rgb.r >= 0 ? rgb.r : defaultColors[0].red,
+					rgb.g != null && rgb.g >= 0 ? rgb.g : defaultColors[1].green,
+					rgb.b != null && rgb.b >= 0 ? rgb.b : defaultColors[2].blue
+				);
+				switch(i)
+				{
+					case 0: customShader.r = color;
+					case 1: customShader.g = color;
+					case 2: customShader.b = color;
+				}
+			}
+			if(note != null)
+			{
+				if(note.noteSplashData.r != -1) customShader.r = note.noteSplashData.r;
+				if(note.noteSplashData.g != -1) customShader.g = note.noteSplashData.g;
+				if(note.noteSplashData.b != -1) customShader.b = note.noteSplashData.b;
+			}
+			tempShader = customShader;
+		}
 
 		alpha = ClientPrefs.data.splashAlpha;
 		if(note != null) alpha = note.noteSplashData.a;
 		rgbShader.copyValues(tempShader);
+		if(config != null && config.allowRGB == false)
+			rgbShader.copyValues(null);
+		var pixelSize:Float = 1;
+		if(PlayState.isPixelStage && (config == null || config.allowPixel != false))
+			pixelSize = PlayState.daPixelZoom;
+		rgbShader.shader.uBlocksize.value = [pixelSize, pixelSize];
 
 		if(note != null) antialiasing = note.noteSplashData.antialiasing;
-		if(PlayState.isPixelStage || !ClientPrefs.data.antialiasing) antialiasing = false;
+		if((PlayState.isPixelStage && (config == null || config.allowPixel != false)) || !ClientPrefs.data.antialiasing)
+			antialiasing = false;
 
 		_textureLoaded = texture;
 		offset.set(10, 10);
 
+		if(config != null && config.animations != null && countAnimations(config.animations) > 0)
+		{
+			var variants:Array<NoteSplashAnim> = [];
+			for(anim in config.animations)
+			{
+				if(anim != null && anim.noteData % Note.colArray.length == direction && animation.exists(anim.name))
+					variants.push(anim);
+			}
+
+			if(variants.length < 1 && texture != defaultNoteSplash + getSplashSkinPostfix())
+			{
+				texture = defaultNoteSplash + getSplashSkinPostfix();
+				config = loadAnims(texture);
+				if(config != null && config.animations != null)
+				{
+					for(anim in config.animations)
+						if(anim != null && anim.noteData % Note.colArray.length == direction && animation.exists(anim.name))
+							variants.push(anim);
+				}
+			}
+
+			if(variants.length > 0)
+			{
+				var selected:NoteSplashAnim = variants[FlxG.random.int(0, variants.length - 1)];
+				animation.play(selected.name, true);
+
+				var animOffset:Array<Float> = selected.offsets;
+				if(animOffset != null)
+				{
+					if(animOffset.length > 0 && !Math.isNaN(animOffset[0])) offset.x += animOffset[0];
+					if(animOffset.length > 1 && !Math.isNaN(animOffset[1])) offset.y += animOffset[1];
+				}
+
+				var minFps:Int = selected.fps != null && selected.fps.length > 0 ? selected.fps[0] : 22;
+				var maxFps:Int = selected.fps != null && selected.fps.length > 1 ? selected.fps[1] : 26;
+				if(minFps < 1) minFps = 22;
+				if(maxFps < minFps) maxFps = minFps;
+				if(config.scale != null && !Math.isNaN(config.scale))
+				{
+					scale.set(config.scale, config.scale);
+					updateHitbox();
+				}
+				if(animation.curAnim != null)
+					animation.curAnim.frameRate = FlxG.random.int(minFps, maxFps);
+				return;
+			}
+		}
+
+		if(maxAnims < 1)
+		{
+			kill();
+			return;
+		}
+
+		scale.set(1, 1);
+		updateHitbox();
 		var animNum:Int = FlxG.random.int(1, maxAnims);
 		animation.play('note' + direction + '-' + animNum, true);
 		
@@ -123,6 +247,7 @@ class NoteSplash extends FlxSprite
 
 	function loadAnims(skin:String, ?animName:String = null):NoteSplashConfig {
 		maxAnims = 0;
+		animation.destroyAnimations();
 		frames = Paths.getSparrowAtlas(skin);
 		var config:NoteSplashConfig = null;
 		if(frames == null)
@@ -137,6 +262,28 @@ class NoteSplash extends FlxSprite
 		}
 		config = precacheConfig(skin);
 		_configLoaded = skin;
+
+		if(config != null && config.animations != null)
+		{
+			for(anim in config.animations)
+			{
+				if(anim == null || anim.name == null || anim.name.length < 1 || anim.prefix == null || anim.prefix.length < 1)
+					continue;
+
+				var animFrames:Array<FlxFrame> = [];
+				@:privateAccess
+				animation.findByPrefix(animFrames, anim.prefix);
+				if(animFrames.length < 1)
+					continue;
+
+				var fps:Int = anim.fps != null && anim.fps.length > 1 && anim.fps[1] > 0 ? anim.fps[1] : 24;
+				if(anim.indices != null && anim.indices.length > 0)
+					animation.addByIndices(anim.name, anim.prefix, anim.indices, "", fps, false);
+				else
+					animation.addByPrefix(anim.name, anim.prefix, fps, false);
+			}
+			return config;
+		}
 
 		if(animName == null)
 			animName = config != null ? config.anim : 'note splash';
@@ -158,6 +305,69 @@ class NoteSplash extends FlxSprite
 	{
 		if(skin == null || skin.trim().length < 1) return null;
 		if(configs.exists(skin)) return configs.get(skin);
+
+		var jsonPath:String = 'images/$skin.json';
+		if(Paths.fileExists(jsonPath, TEXT))
+		{
+			try
+			{
+				var json:Dynamic = haxe.Json.parse(Paths.getTextFromFile(jsonPath));
+				var jsonAnimations:Dynamic = Reflect.field(json, "animations");
+				var animations:Map<String, NoteSplashAnim> = new Map<String, NoteSplashAnim>();
+				if(jsonAnimations != null)
+				{
+					for(name in Reflect.fields(jsonAnimations))
+					{
+						var raw:Dynamic = Reflect.field(jsonAnimations, name);
+						var prefix:String = stringValue(Reflect.field(raw, "prefix"));
+						if(prefix.length < 1)
+							continue;
+
+						var noteData:Int = intValue(Reflect.field(raw, "noteData"), 0);
+						if(noteData < 0)
+							continue;
+						var offsets:Array<Float> = floatArray(Reflect.field(raw, "offsets"), [0, 0]);
+						if(offsets.length < 2) offsets = [0, 0];
+						var fps:Array<Int> = intArray(Reflect.field(raw, "fps"), [22, 26]);
+						if(fps.length < 2) fps = [22, 26];
+						if(fps[0] < 1) fps[0] = 22;
+						if(fps[1] < fps[0]) fps[1] = fps[0];
+
+						animations.set(name, {
+							name: stringValue(Reflect.field(raw, "name"), name),
+							noteData: noteData,
+							prefix: prefix,
+							indices: intArray(Reflect.field(raw, "indices"), []),
+							offsets: offsets,
+							fps: fps
+						});
+					}
+				}
+
+				if(countAnimations(animations) > 0)
+				{
+					var scale:Float = floatValue(Reflect.field(json, "scale"), 1);
+					if(scale <= 0) scale = 1;
+					var jsonConfig:NoteSplashConfig = {
+						anim: "",
+						minFps: 22,
+						maxFps: 26,
+						offsets: [[0, 0]],
+						animations: animations,
+						scale: scale,
+						allowRGB: boolValue(Reflect.field(json, "allowRGB"), true),
+						allowPixel: boolValue(Reflect.field(json, "allowPixel"), true),
+						rgb: parseRGB(Reflect.field(json, "rgb"))
+					};
+					configs.set(skin, jsonConfig);
+					return jsonConfig;
+				}
+			}
+			catch(error:Dynamic)
+			{
+				trace('Invalid note splash JSON at "$jsonPath": ${Std.string(error)}. Trying legacy TXT config.');
+			}
+		}
 
 		var path:String = Paths.getPath('images/$skin.txt', TEXT, true);
 		var configFile:Array<String> = CoolUtil.coolTextFile(path);
@@ -199,10 +409,93 @@ class NoteSplash extends FlxSprite
 			anim: anim,
 			minFps: minFps,
 			maxFps: maxFps,
-			offsets: offs
+			offsets: offs,
+			animations: null,
+			scale: 1,
+			allowRGB: true,
+			allowPixel: true,
+			rgb: null
 		};
 		configs.set(skin, config);
 		return config;
+	}
+
+	static function countAnimations(animations:Map<String, NoteSplashAnim>):Int
+	{
+		var count:Int = 0;
+		for(_ in animations) count++;
+		return count;
+	}
+
+	static function stringValue(value:Dynamic, ?fallback:String = ""):String
+	{
+		return value == null ? fallback : Std.string(value);
+	}
+
+	static function intValue(value:Dynamic, fallback:Int):Int
+	{
+		var parsed:Null<Int> = Std.parseInt(Std.string(value));
+		return parsed == null ? fallback : parsed;
+	}
+
+	static function floatValue(value:Dynamic, fallback:Float):Float
+	{
+		var parsed:Float = Std.parseFloat(Std.string(value));
+		return Math.isNaN(parsed) ? fallback : parsed;
+	}
+
+	static function boolValue(value:Dynamic, fallback:Bool):Bool
+	{
+		return value == null ? fallback : value == true;
+	}
+
+	static function floatArray(value:Dynamic, fallback:Array<Float>):Array<Float>
+	{
+		if(!Std.isOfType(value, Array)) return fallback.copy();
+		var result:Array<Float> = [];
+		for(item in (cast value:Array<Dynamic>))
+			result.push(floatValue(item, 0));
+		return result;
+	}
+
+	static function intArray(value:Dynamic, fallback:Array<Int>):Array<Int>
+	{
+		if(!Std.isOfType(value, Array)) return fallback.copy();
+		var result:Array<Int> = [];
+		for(item in (cast value:Array<Dynamic>))
+		{
+			var parsed:Int = intValue(item, -1);
+			if(parsed >= 0)
+				result.push(parsed);
+		}
+		return result;
+	}
+
+	static function parseRGB(value:Dynamic):Array<Null<NoteSplashRGB>>
+	{
+		if(!Std.isOfType(value, Array)) return null;
+		var result:Array<Null<NoteSplashRGB>> = [];
+		for(item in (cast value:Array<Dynamic>))
+		{
+			if(item == null)
+			{
+				result.push(null);
+				continue;
+			}
+			result.push({
+				r: parseNullableInt(Reflect.field(item, "r")),
+				g: parseNullableInt(Reflect.field(item, "g")),
+				b: parseNullableInt(Reflect.field(item, "b"))
+			});
+		}
+		return result;
+	}
+
+	static function parseNullableInt(value:Dynamic):Null<Int>
+	{
+		if(value == null) return null;
+		var parsed:Null<Int> = Std.parseInt(Std.string(value));
+		return parsed;
 	}
 
 	function addAnimAndCheck(name:String, anim:String, ?framerate:Int = 24, ?loop:Bool = false)
