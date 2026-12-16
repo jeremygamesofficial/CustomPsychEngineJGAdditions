@@ -8,30 +8,30 @@ import flixel.system.FlxAssets.FlxShader;
 import flixel.graphics.frames.FlxFrame;
 
 typedef NoteSplashConfig = {
-	anim:String,
-	minFps:Int,
-	maxFps:Int,
-	offsets:Array<Array<Float>>,
-	@:optional var animations:Map<String, NoteSplashAnim>,
-	@:optional var scale:Float,
-	@:optional var allowRGB:Bool,
-	@:optional var allowPixel:Bool,
-	@:optional var rgb:Array<Null<NoteSplashRGB>>
+	var anim:String;
+	var minFps:Int;
+	var maxFps:Int;
+	var offsets:Array<Array<Float>>;
+	@:optional var animations:Map<String, NoteSplashAnim>;
+	@:optional var scale:Float;
+	@:optional var allowRGB:Bool;
+	@:optional var allowPixel:Bool;
+	@:optional var rgb:Array<Null<NoteSplashRGB>>;
 }
 
 typedef NoteSplashAnim = {
-	name:String,
-	noteData:Int,
-	prefix:String,
-	indices:Array<Int>,
-	offsets:Array<Float>,
-	fps:Array<Int>
+	var name:String;
+	var noteData:Int;
+	var prefix:String;
+	var indices:Array<Int>;
+	var offsets:Array<Float>;
+	var fps:Array<Int>;
 }
 
 typedef NoteSplashRGB = {
-	r:Null<Int>,
-	g:Null<Int>,
-	b:Null<Int>
+	var r:Null<Int>;
+	var g:Null<Int>;
+	var b:Null<Int>;
 }
 
 class NoteSplash extends FlxSprite
