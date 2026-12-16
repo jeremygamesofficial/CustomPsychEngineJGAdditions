@@ -93,7 +93,7 @@ class StageEditorState extends MusicBeatState
 		add(statusText);
 
 		helpText = new FlxText(10, 10, FlxG.width - 400,
-			'Stage Editor: click an object, drag to move; arrows move selection. Shift = 10px, Ctrl = 0.1px. Tab selects next object. E/Q zoom, I/J/K/L pan, F focus, Ctrl+S save, Esc back.',
+			'Stage Editor: click/drag objects; arrows move selection. Shift = 10px, Ctrl = 0.1px. Tab selects next. Ctrl+D duplicates. E/Q zoom, I/J/K/L pan, F focus, Ctrl+S save, Esc back.',
 			14);
 		helpText.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT, OUTLINE, FlxColor.BLACK);
 		helpText.scrollFactor.set();
@@ -271,6 +271,7 @@ class StageEditorState extends MusicBeatState
 		var deleteButton = new FlxButton(130, 530, 'Delete', function() deleteSelectedObject());
 		var moveUpButton = new FlxButton(10, 560, 'Layer Up', function() moveSelectedObject(1));
 		var moveDownButton = new FlxButton(130, 560, 'Layer Down', function() moveSelectedObject(-1));
+		var duplicateButton = new FlxButton(220, 560, 'Duplicate', function() duplicateSelectedObject());
 
 		addLabel(group, 10, 10, 'New object type:');
 		addLabel(group, 10, 60, 'Object name:');
@@ -300,6 +301,7 @@ class StageEditorState extends MusicBeatState
 		group.add(deleteButton);
 		group.add(moveUpButton);
 		group.add(moveDownButton);
+		group.add(duplicateButton);
 		UI_box.addGroup(group);
 	}
 
@@ -735,6 +737,12 @@ class StageEditorState extends MusicBeatState
 			setStatus('Object name must be non-empty and cannot use a character anchor name.');
 			return;
 		}
+		var image:String = objectImageInput.text.trim();
+		if(data.type != 'square' && image.length == 0)
+		{
+			setStatus('This object type requires an image or atlas path.');
+			return;
+		}
 		for (index => existing in stageJson.objects)
 			if(index != selectedObjectIndex && existing != null && existing.name == name)
 			{
@@ -750,9 +758,53 @@ class StageEditorState extends MusicBeatState
 		data.alpha = objectAlphaStepper.value;
 		data.angle = objectAngleStepper.value;
 		data.color = objectColorInput.text.trim();
-		if(data.type != 'square') data.image = objectImageInput.text.trim();
+		if(data.type != 'square') data.image = image;
 		reloadStagePreview(selectedObjectIndex);
 		setStatus('Applied properties to "$name".');
+	}
+
+	function duplicateSelectedObject():Void
+	{
+		var source:Dynamic = getSelectedData();
+		if(source == null)
+		{
+			setStatus('Select a stage object before duplicating it.');
+			return;
+		}
+		if(actorNameForType(Std.string(source.type)) != null)
+		{
+			setStatus('Character anchors cannot be duplicated as background objects.');
+			return;
+		}
+		try
+		{
+			var duplicate:Dynamic = haxe.Json.parse(haxe.Json.stringify(source));
+			var baseName:String = (source.name == null ? 'stageObject' : Std.string(source.name)) + '_copy';
+			var duplicateName:String = baseName;
+			var suffix:Int = 2;
+			while(true)
+			{
+				var used:Bool = false;
+				for(existing in stageJson.objects)
+					if(existing != null && existing.name != null && Std.string(existing.name).toLowerCase() == duplicateName.toLowerCase())
+					{
+						used = true;
+						break;
+					}
+				if(!used) break;
+				duplicateName = baseName + '_' + suffix++;
+			}
+			duplicate.name = duplicateName;
+			duplicate.x = numberOr(duplicate.x, 0) + 20;
+			duplicate.y = numberOr(duplicate.y, 0) + 20;
+			stageJson.objects.push(duplicate);
+			reloadStagePreview(stageJson.objects.length - 1);
+			setStatus('Duplicated stage object as "$duplicateName".');
+		}
+		catch(error:Dynamic)
+		{
+			setStatus('Could not duplicate stage object: ' + Std.string(error));
+		}
 	}
 
 	function deleteSelectedObject():Void
@@ -933,8 +985,8 @@ class StageEditorState extends MusicBeatState
 
 	function isOverUI():Bool
 	{
-		return UI_box != null && UI_box.visible && FlxG.mouse.x >= UI_box.x && FlxG.mouse.x <= UI_box.x + UI_box.width
-			&& FlxG.mouse.y >= UI_box.y && FlxG.mouse.y <= UI_box.y + UI_box.height;
+		return UI_box != null && UI_box.visible && FlxG.mouse.screenX >= UI_box.x && FlxG.mouse.screenX <= UI_box.x + UI_box.width
+			&& FlxG.mouse.screenY >= UI_box.y && FlxG.mouse.screenY <= UI_box.y + UI_box.height;
 	}
 
 	function isInputFocused():Bool
@@ -1052,16 +1104,18 @@ class StageEditorState extends MusicBeatState
 			if(FlxG.keys.justPressed.UP) moveSelectedBy(0, -moveStep);
 			if(FlxG.keys.justPressed.DOWN) moveSelectedBy(0, moveStep);
 			if(FlxG.keys.justPressed.S && FlxG.keys.pressed.CONTROL) saveStage();
+			if(FlxG.keys.justPressed.D && FlxG.keys.pressed.CONTROL) duplicateSelectedObject();
 
 			if(FlxG.mouse.justPressed && !isOverUI())
 			{
 				FlxG.mouse.getWorldPosition(camGame, dragMouse);
 				for (index in 0...stageJson.objects.length)
 				{
-					var sprite = spriteByIndex.get(stageJson.objects.length - index - 1);
+					var objectIndex:Int = stageJson.objects.length - index - 1;
+					var sprite = spriteByIndex.get(objectIndex);
 					if(sprite != null && FlxG.mouse.overlaps(sprite))
 					{
-						selectedObjectIndex = sprite.ID;
+						selectedObjectIndex = objectIndex;
 						refreshObjectControls();
 						updateSelectionOutline();
 						dragging = true;

@@ -116,11 +116,12 @@ class GUIEditorState extends MusicBeatSubstate
 		addActionButton('NEW ELEMENT', rightX, 326, rightW, 31, newElement, false);
 		addActionButton('ADD / UPDATE ELEMENT', rightX, 364, rightW, 31, saveElement, true);
 		addActionButton('DELETE SELECTED ELEMENT', rightX, 402, rightW, 31, deleteElement, false);
-		addPanel(rightX, 444, rightW, 1, 0xFF49345D);
-		addText(rightX, 462, rightW, 'SCREEN ACTIONS', 13, 0xFFC58BFF, LEFT);
-		addActionButton('OPEN PREVIEW  /  VISUAL EDIT', rightX, 492, rightW, 34, openSelectedScreen, true);
-		addActionButton('DELETE SELECTED SCREEN', rightX, 534, rightW, 31, deleteScreen, false);
-		addText(rightX, 578, rightW, 'Supported element types:\ntext  /  image  /  animated  /  icon  /  rectangle\n\nAnimated elements use Sparrow atlases. Icons use Psych Engine HealthIcon support.',
+		addActionButton('DUPLICATE ELEMENT', rightX, 440, rightW, 31, duplicateElement, false);
+		addPanel(rightX, 482, rightW, 1, 0xFF49345D);
+		addText(rightX, 500, rightW, 'SCREEN ACTIONS', 13, 0xFFC58BFF, LEFT);
+		addActionButton('OPEN PREVIEW  /  VISUAL EDIT', rightX, 530, rightW, 34, openSelectedScreen, true);
+		addActionButton('DELETE SELECTED SCREEN', rightX, 572, rightW, 31, deleteScreen, false);
+		addText(rightX, 612, rightW, 'Types: text / image / animated / icon / rectangle\nAnimated uses Sparrow atlases; icons use HealthIcon.',
 			11, 0xFFBDB0C9, LEFT);
 
 		statusText = addText(22, FlxG.height - 42, FlxG.width - 44, 'READY  /  Create a screen or select an existing one.', 13, 0xFFFFD66E, LEFT);
@@ -521,6 +522,68 @@ class GUIEditorState extends MusicBeatSubstate
 		}
 	}
 
+	function duplicateElement():Void
+	{
+		if(selectedElementOriginalName == null || selectedElementScreenName == null)
+		{
+			statusText.text = 'Select an existing element before duplicating it.';
+			return;
+		}
+		if(selectedScreen.length > 0 && selectedScreen.toLowerCase() != selectedElementScreenName.toLowerCase())
+		{
+			statusText.text = 'Select the screen that owns this element before duplicating it.';
+			return;
+		}
+		try
+		{
+			var tab:Dynamic = CustomGUITabs.find(selectedElementScreenName);
+			if(tab == null || tab.elements == null) throw 'The selected screen no longer exists.';
+			var elements:Array<Dynamic> = cast tab.elements;
+			var source:Dynamic = null;
+			for(element in elements)
+				if(element != null && StringTools.trim(Std.string(element.name)).toLowerCase() == selectedElementOriginalName.toLowerCase())
+				{
+					source = element;
+					break;
+				}
+			if(source == null) throw 'The selected element no longer exists.';
+
+			var baseName:String = selectedElementOriginalName + '_copy';
+			var duplicateName:String = baseName;
+			var suffix:Int = 2;
+			while(true)
+			{
+				var nameExists:Bool = false;
+				for(element in elements)
+					if(element != null && StringTools.trim(Std.string(element.name)).toLowerCase() == duplicateName.toLowerCase())
+					{
+						nameExists = true;
+						break;
+					}
+				if(!nameExists) break;
+				duplicateName = baseName + '_' + suffix++;
+			}
+
+			var screenName:String = Std.string(tab.name);
+			CustomGUITabs.saveElement(screenName, duplicateName, Std.string(source.type), Std.string(source.value));
+			selectedScreen = screenName;
+			screenNameInput.text = screenName;
+			selectedElementOriginalName = duplicateName;
+			selectedElementScreenName = screenName;
+			elementNameInput.text = duplicateName;
+			elementTypeInput.text = Std.string(source.type);
+			elementValueInput.text = Std.string(source.value);
+			elementOffset = Std.int(elements.length / elementPageSize()) * elementPageSize();
+			clearFocus();
+			statusText.text = 'DUPLICATED  /  ' + duplicateName;
+			refreshLists();
+		}
+		catch(error:Dynamic)
+		{
+			statusText.text = 'DUPLICATE FAILED  /  ' + Std.string(error);
+		}
+	}
+
 	function openSelectedScreen():Void
 	{
 		var name:String = StringTools.trim(screenNameInput.text);
@@ -561,8 +624,8 @@ class GUIEditorState extends MusicBeatSubstate
 
 	function screenPageSize():Int
 	{
-		// Reserve the full 30px row height inside the visible list region.
-		return Std.int(Math.max(1, Std.int(Math.floor((FlxG.height - 96 - 330) / 36)) + 1));
+		// Include the row height as well as the 6px gap in the visible-area calculation.
+		return Std.int(Math.max(1, Std.int(Math.floor((FlxG.height - 80 - 330 - 30) / 36)) + 1));
 	}
 
 	function elementPageSize():Int

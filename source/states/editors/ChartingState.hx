@@ -121,6 +121,20 @@ class ChartingState extends MusicBeatState
 
 	var gridBG:FlxSprite;
 	var nextGridBG:FlxSprite;
+	var chartBG:FlxSprite;
+	var selectionBox:FlxSprite;
+	var isSelectingNotes:Bool = false;
+	var selectionStartX:Float = 0;
+	var selectionStartY:Float = 0;
+	var selectedChartNotes:Array<Array<Dynamic>> = [];
+	var backupElapsed:Float = 0;
+	var backupIntervalMinutes:Int = 2;
+	var backupRetention:Int = 10;
+	var backupStatus:String = 'Ready';
+	var chartTheme:Int = 0;
+	static final chartThemeNames:Array<String> = ['Default', 'Dark', 'Light', 'V-Slice'];
+	static final chartThemeColors:Array<Int> = [0xFF222222, 0xFF111827, 0xFFE2E2E2, 0xFF291B38];
+	static final chartGridColors:Array<Int> = [0xFFFFFFFF, 0xFFB8C2D3, 0xFF586273, 0xFFFFD6FF];
 
 	var daquantspot = 0;
 	var curEventSelected:Int = 0;
@@ -220,11 +234,24 @@ class ChartingState extends MusicBeatState
 
 		vortex = FlxG.save.data.chart_vortex;
 		ignoreWarnings = FlxG.save.data.ignoreWarnings;
-		var bg:FlxSprite = new FlxSprite().loadGraphic(Paths.image('menuDesat'));
-		bg.antialiasing = ClientPrefs.data.antialiasing;
-		bg.scrollFactor.set();
-		bg.color = 0xFF222222;
-		add(bg);
+		if(FlxG.save.data.chartEditorTheme == null) FlxG.save.data.chartEditorTheme = 0;
+		chartTheme = Std.int(FlxG.save.data.chartEditorTheme);
+		if(chartTheme < 0 || chartTheme >= chartThemeNames.length) chartTheme = 0;
+		if(FlxG.save.data.chartBackupInterval == null) FlxG.save.data.chartBackupInterval = 2;
+		if(FlxG.save.data.chartBackupRetention == null) FlxG.save.data.chartBackupRetention = 10;
+		backupIntervalMinutes = Std.int(FlxG.save.data.chartBackupInterval);
+		backupRetention = Std.int(FlxG.save.data.chartBackupRetention);
+		var savedQuantization:Int = Std.int(FlxG.save.data.chartQuantization == null ? 16 : FlxG.save.data.chartQuantization);
+		var savedQuantIndex:Int = quantizations.indexOf(savedQuantization);
+		if(savedQuantIndex >= 0) {
+			curQuant = savedQuantIndex;
+			quantization = savedQuantization;
+		}
+		chartBG = new FlxSprite().loadGraphic(Paths.image('menuDesat'));
+		chartBG.antialiasing = ClientPrefs.data.antialiasing;
+		chartBG.scrollFactor.set();
+		chartBG.color = chartThemeColors[chartTheme];
+		add(chartBG);
 
 		gridLayer = new FlxTypedGroup<FlxSprite>();
 		add(gridLayer);
@@ -257,6 +284,9 @@ class ChartingState extends MusicBeatState
 
 		nextRenderedSustains = new FlxTypedGroup<FlxSprite>();
 		nextRenderedNotes = new FlxTypedGroup<Note>();
+		selectionBox = new FlxSprite().makeGraphic(1, 1, 0xFF56D8FF);
+		selectionBox.alpha = 0.3;
+		selectionBox.visible = false;
 
 		FlxG.mouse.visible = true;
 		//FlxG.save.bind('funkin', CoolUtil.getSavePath());
@@ -282,7 +312,7 @@ class ChartingState extends MusicBeatState
 
 		quant = new AttachedSprite('chart_quant','chart_quant');
 		quant.animation.addByPrefix('q','chart_quant',0,false);
-		quant.animation.play('q', true, false, 0);
+		quant.animation.play('q', true, false, curQuant);
 		quant.sprTracker = strumLine;
 		quant.xAdd = -32;
 		quant.yAdd = 8;
@@ -333,6 +363,8 @@ class ChartingState extends MusicBeatState
 		#end
 		"\nHold Shift to move 4x faster
 		\nHold Control and click on an arrow to select it
+		\nRight-drag to select notes; Ctrl+arrows moves the selection
+		\nDelete removes selected notes; movement snaps to current quantization
 		\nZ/X - Zoom in/out
 		\n
 		\nEsc - Test your chart inside Chart Editor
@@ -366,6 +398,7 @@ class ChartingState extends MusicBeatState
 		add(curRenderedNoteType);
 		add(nextRenderedSustains);
 		add(nextRenderedNotes);
+		add(selectionBox);
 
 		if(lastSong != currentSongName) {
 			changeSection();
@@ -454,6 +487,16 @@ class ChartingState extends MusicBeatState
 		var saveEvents:FlxButton = new FlxButton(110, reloadSongJson.y, 'Save Events', function ()
 		{
 			saveEvents();
+		});
+
+		var createBackupButton:FlxButton = new FlxButton(110, reloadSongJson.y + 30, 'Backup Now', function()
+		{
+			createChartBackup(true);
+		});
+
+		var restoreBackupButton:FlxButton = new FlxButton(110, reloadSongJson.y + 60, 'Restore Backup', function()
+		{
+			restoreLatestChartBackup();
 		});
 
 		var clear_events:FlxButton = new FlxButton(320, 310, 'Clear events', function()
@@ -598,6 +641,8 @@ class ChartingState extends MusicBeatState
 		tab_group_song.add(clear_notes);
 		tab_group_song.add(saveButton);
 		tab_group_song.add(saveEvents);
+		tab_group_song.add(createBackupButton);
+		tab_group_song.add(restoreBackupButton);
 		tab_group_song.add(reloadSong);
 		tab_group_song.add(reloadSongJson);
 		tab_group_song.add(loadAutosaveBtn);
@@ -1282,6 +1327,29 @@ class ChartingState extends MusicBeatState
 		if (FlxG.save.data.chart_playSoundDad == null) FlxG.save.data.chart_playSoundDad = false;
 		playSoundDad.checked = FlxG.save.data.chart_playSoundDad;
 
+		var chartThemeDropDown = new FlxUIDropDownMenu(180, 160,
+			FlxUIDropDownMenu.makeStrIdLabelArray(chartThemeNames, true),
+			function(id:String)
+			{
+				var selectedTheme:Int = Std.parseInt(id);
+				if(selectedTheme >= 0 && selectedTheme < chartThemeNames.length)
+				{
+					chartTheme = selectedTheme;
+					FlxG.save.data.chartEditorTheme = chartTheme;
+					FlxG.save.flush();
+					applyChartTheme();
+				}
+			});
+		chartThemeDropDown.selectedLabel = chartThemeNames[chartTheme];
+		blockPressWhileScrolling.push(chartThemeDropDown);
+
+		var backupIntervalStepper = new FlxUINumericStepper(10, 375, 1, backupIntervalMinutes, 0, 60, 0);
+		backupIntervalStepper.name = 'chart_backup_interval';
+		blockPressWhileTypingOnStepper.push(backupIntervalStepper);
+		var backupRetentionStepper = new FlxUINumericStepper(150, 375, 1, backupRetention, 0, 100, 0);
+		backupRetentionStepper.name = 'chart_backup_retention';
+		blockPressWhileTypingOnStepper.push(backupRetentionStepper);
+
 		metronome = new FlxUICheckBox(10, 15, null, null, "Metronome Enabled", 100,
 			function() {
 				FlxG.save.data.chart_metronome = metronome.checked;
@@ -1349,6 +1417,12 @@ class ChartingState extends MusicBeatState
 		tab_group_chart.add(check_warnings);
 		tab_group_chart.add(playSoundBf);
 		tab_group_chart.add(playSoundDad);
+		tab_group_chart.add(new FlxText(chartThemeDropDown.x, chartThemeDropDown.y - 17, 0, 'Editor Theme'));
+		tab_group_chart.add(chartThemeDropDown);
+		tab_group_chart.add(new FlxText(10, 357, 130, 'Auto-backup minutes (0 disables):', 8));
+		tab_group_chart.add(backupIntervalStepper);
+		tab_group_chart.add(new FlxText(150, 357, 130, 'Retention (0 = unlimited):', 8));
+		tab_group_chart.add(backupRetentionStepper);
 		UI_box.addGroup(tab_group_chart);
 	}
 
@@ -1618,6 +1692,17 @@ class ChartingState extends MusicBeatState
 				case 'voices_opp_volume':
 					opponentVocals.volume = nums.value;
 					if(check_mute_vocals_opponent.checked) opponentVocals.volume = 0;
+
+				case 'chart_backup_interval':
+					backupIntervalMinutes = Std.int(nums.value);
+					backupElapsed = 0;
+					FlxG.save.data.chartBackupInterval = backupIntervalMinutes;
+					FlxG.save.flush();
+
+				case 'chart_backup_retention':
+					backupRetention = Std.int(nums.value);
+					FlxG.save.data.chartBackupRetention = backupRetention;
+					FlxG.save.flush();
 			}
 		}
 		else if(id == FlxUIInputText.CHANGE_EVENT && (sender is FlxUIInputText)) {
@@ -1700,6 +1785,13 @@ class ChartingState extends MusicBeatState
 	override function update(elapsed:Float)
 	{
 		curStep = recalculateSteps();
+		if(backupIntervalMinutes > 0) {
+			backupElapsed += elapsed;
+			if(backupElapsed >= backupIntervalMinutes * 60) {
+				backupElapsed = 0;
+				createChartBackup();
+			}
+		}
 
 		if(FlxG.sound.music.time < 0) {
 			FlxG.sound.music.pause();
@@ -1755,7 +1847,7 @@ class ChartingState extends MusicBeatState
 			dummyArrow.visible = false;
 		}
 
-		if (FlxG.mouse.justPressed)
+		if (FlxG.mouse.justPressed && !FlxG.mouse.justPressedRight)
 		{
 			if (FlxG.mouse.overlaps(curRenderedNotes))
 			{
@@ -1765,7 +1857,7 @@ class ChartingState extends MusicBeatState
 					{
 						if (FlxG.keys.pressed.CONTROL)
 						{
-							selectNote(note);
+							selectNote(note, true, true);
 						}
 						else if (FlxG.keys.pressed.ALT)
 						{
@@ -1791,6 +1883,52 @@ class ChartingState extends MusicBeatState
 					FlxG.log.add('added note');
 					addNote();
 				}
+			}
+		}
+
+		if(FlxG.mouse.justPressedRight && isInsideChartGrid(FlxG.mouse.x, FlxG.mouse.y))
+		{
+			isSelectingNotes = true;
+			selectionStartX = FlxG.mouse.x;
+			selectionStartY = FlxG.mouse.y;
+			selectionBox.visible = true;
+		}
+		if(isSelectingNotes)
+		{
+			var left:Float = Math.min(selectionStartX, FlxG.mouse.x);
+			var top:Float = Math.min(selectionStartY, FlxG.mouse.y);
+			var width:Int = Std.int(Math.max(1, Math.abs(FlxG.mouse.x - selectionStartX)));
+			var height:Int = Std.int(Math.max(1, Math.abs(FlxG.mouse.y - selectionStartY)));
+			selectionBox.setPosition(left, top);
+			selectionBox.setGraphicSize(width, height);
+			selectionBox.updateHitbox();
+			if(FlxG.mouse.justReleasedRight)
+			{
+				isSelectingNotes = false;
+				selectionBox.visible = false;
+				if(width > 4 || height > 4)
+				{
+					var found:Array<Array<Dynamic>> = FlxG.keys.pressed.CONTROL ? selectedChartNotes.copy() : [];
+					var right:Float = left + width;
+					var bottom:Float = top + height;
+					curRenderedNotes.forEachAlive(function(note:Note)
+					{
+						if(note.x <= right && note.x + note.width >= left && note.y <= bottom && note.y + note.height >= top)
+						{
+							var record:Array<Dynamic> = findNoteRecord(note);
+							if(record != null && !found.contains(record)) found.push(record);
+						}
+					});
+					selectedChartNotes = found;
+					curSelectedNote = selectedChartNotes.length > 0 ? selectedChartNotes[selectedChartNotes.length - 1] : null;
+					updateGrid();
+					updateNoteUI();
+				}
+			}
+			else if(!FlxG.mouse.pressedRight)
+			{
+				isSelectingNotes = false;
+				selectionBox.visible = false;
 			}
 		}
 
@@ -1977,7 +2115,12 @@ class ChartingState extends MusicBeatState
 			}
 
 			if(!vortex){
-				if (FlxG.keys.justPressed.UP || FlxG.keys.justPressed.DOWN  )
+				if(FlxG.keys.pressed.CONTROL && selectedChartNotes.length > 0
+					&& (FlxG.keys.justPressed.UP || FlxG.keys.justPressed.DOWN))
+				{
+					moveSelectedNotes(FlxG.keys.justPressed.UP ? -getQuantizationStepMs() : getQuantizationStepMs(), 0);
+				}
+				else if (!FlxG.keys.pressed.CONTROL && (FlxG.keys.justPressed.UP || FlxG.keys.justPressed.DOWN))
 				{
 					FlxG.sound.music.pause();
 					updateCurStep();
@@ -2007,21 +2150,15 @@ class ChartingState extends MusicBeatState
 			//AWW YOU MADE IT SEXY <3333 THX SHADMAR
 
 			if(!blockInput){
-				if(FlxG.keys.justPressed.RIGHT){
-					curQuant++;
-					if(curQuant>quantizations.length-1)
-						curQuant = 0;
-
-					quantization = quantizations[curQuant];
-				}
-
-				if(FlxG.keys.justPressed.LEFT){
-					curQuant--;
-					if(curQuant<0)
-						curQuant = quantizations.length-1;
-
-					quantization = quantizations[curQuant];
-				}
+				if(FlxG.keys.pressed.CONTROL && selectedChartNotes.length > 0
+					&& (FlxG.keys.justPressed.RIGHT || FlxG.keys.justPressed.LEFT))
+					moveSelectedNotes(0, FlxG.keys.justPressed.RIGHT ? 1 : -1);
+				else if(FlxG.keys.justPressed.RIGHT)
+					cycleQuantization(1);
+				else if(FlxG.keys.justPressed.LEFT)
+					cycleQuantization(-1);
+				if(FlxG.keys.justPressed.DELETE && selectedChartNotes.length > 0)
+					deleteSelectedNotes();
 				quant.animation.play('q', true, false, curQuant);
 			}
 			if(vortex && !blockInput){
@@ -2038,7 +2175,7 @@ class ChartingState extends MusicBeatState
 				}
 
 				var feces:Float;
-				if (FlxG.keys.justPressed.UP || FlxG.keys.justPressed.DOWN  )
+				if (!FlxG.keys.pressed.CONTROL && (FlxG.keys.justPressed.UP || FlxG.keys.justPressed.DOWN))
 				{
 					FlxG.sound.music.pause();
 
@@ -2160,21 +2297,17 @@ class ChartingState extends MusicBeatState
 		"\nSection: " + curSec +
 		"\n\nBeat: " + Std.string(curDecBeat).substring(0,4) +
 		"\n\nStep: " + curStep +
-		"\n\nBeat Snap: " + quantization + "th";
+		"\n\nBeat Snap: " + quantization + "th" +
+		"\nSelected: " + selectedChartNotes.length +
+		"\nBackups: " + backupStatus;
 
 		var playedSound:Array<Bool> = [false, false, false, false]; //Prevents ouchy GF sex sounds
 		curRenderedNotes.forEachAlive(function(note:Note) {
 			note.alpha = 1;
-			if(curSelectedNote != null) {
-				var noteDataToCheck:Int = note.noteData;
-				if(noteDataToCheck > -1 && note.mustPress != _song.notes[curSec].mustHitSection) noteDataToCheck += 4;
-
-				if (curSelectedNote[0] == note.strumTime && ((curSelectedNote[2] == null && noteDataToCheck < 0) || (curSelectedNote[2] != null && curSelectedNote[1] == noteDataToCheck)))
-				{
-					colorSine += elapsed;
-					var colorVal:Float = 0.7 + Math.sin(Math.PI * colorSine) * 0.3;
-					note.color = FlxColor.fromRGBFloat(colorVal, colorVal, colorVal, 0.999); //Alpha can't be 100% or the color won't be updated for some reason, guess i will die
-				}
+			if(isChartNoteSelected(note)) {
+				colorSine += elapsed;
+				var colorVal:Float = 0.7 + Math.sin(Math.PI * colorSine) * 0.3;
+				note.color = FlxColor.fromRGBFloat(colorVal, colorVal, colorVal, 0.999);
 			}
 
 			if(note.strumTime <= Conductor.songPosition) {
@@ -2252,6 +2385,14 @@ class ChartingState extends MusicBeatState
 	var lastSecBeats:Float = 0;
 	var lastSecBeatsNext:Float = 0;
 	var columns:Int = 9;
+	function applyChartTheme():Void
+	{
+		if(chartTheme < 0 || chartTheme >= chartThemeColors.length) chartTheme = 0;
+		if(chartBG != null) chartBG.color = chartThemeColors[chartTheme];
+		if(gridBG != null) gridBG.color = chartGridColors[chartTheme];
+		if(nextGridBG != null) nextGridBG.color = chartGridColors[chartTheme];
+	}
+
 	function reloadGridLayer() {
 		gridLayer.clear();
 		gridBG = FlxGridOverlay.create(1, 1, columns, Std.int(getSectionBeats() * 4 * zoomList[curZoom]));
@@ -2278,6 +2419,7 @@ class ChartingState extends MusicBeatState
 		}
 		else nextGridBG = new FlxSprite().makeGraphic(1, 1, FlxColor.TRANSPARENT);
 		nextGridBG.y = gridBG.height;
+		applyChartTheme();
 		
 		gridLayer.add(nextGridBG);
 		gridLayer.add(gridBG);
@@ -2576,6 +2718,14 @@ class ChartingState extends MusicBeatState
 		var waveformChanged:Bool = false;
 		if (_song.notes[sec] != null)
 		{
+			if(sec != curSec)
+			{
+				selectedChartNotes = [];
+				curSelectedNote = null;
+				isSelectingNotes = false;
+				if(selectionBox != null) selectionBox.visible = false;
+				changeEventSelected();
+			}
 			curSec = sec;
 			if (updateMusic)
 			{
@@ -2907,38 +3057,112 @@ class ChartingState extends MusicBeatState
 		_song.notes.push(sec);
 	}
 
-	function selectNote(note:Note):Void
+	function isInsideChartGrid(x:Float, y:Float):Bool
+	{
+		return x > gridBG.x && x < gridBG.x + gridBG.width
+			&& y > gridBG.y && y < gridBG.y + (GRID_SIZE * getSectionBeats() * 4) * zoomList[curZoom];
+	}
+
+	function findNoteRecord(note:Note):Array<Dynamic>
 	{
 		var noteDataToCheck:Int = note.noteData;
-
 		if(noteDataToCheck > -1)
 		{
 			if(note.mustPress != _song.notes[curSec].mustHitSection) noteDataToCheck += 4;
 			for (i in _song.notes[curSec].sectionNotes)
 			{
-				if (i != curSelectedNote && i.length > 2 && i[0] == note.strumTime && i[1] == noteDataToCheck)
-				{
-					curSelectedNote = i;
-					break;
-				}
+				if(i.length > 2 && i[0] == note.strumTime && i[1] == noteDataToCheck) return i;
 			}
 		}
 		else
 		{
 			for (i in _song.events)
 			{
-				if(i != curSelectedNote && i[0] == note.strumTime)
-				{
-					curSelectedNote = i;
-					curEventSelected = Std.int(curSelectedNote[1].length) - 1;
-					break;
-				}
+				if(i.length > 1 && i[0] == note.strumTime) return i;
 			}
 		}
+		return null;
+	}
+
+	function isChartNoteSelected(note:Note):Bool
+	{
+		var noteDataToCheck:Int = note.noteData;
+		if(noteDataToCheck > -1 && note.mustPress != _song.notes[curSec].mustHitSection) noteDataToCheck += 4;
+		for(record in selectedChartNotes)
+		{
+			if(record[0] != note.strumTime) continue;
+			if(noteDataToCheck < 0 && record.length == 2) return true;
+			if(noteDataToCheck >= 0 && record.length > 2 && record[1] == noteDataToCheck) return true;
+		}
+		return false;
+	}
+
+	function selectNote(note:Note, additive:Bool = false, toggle:Bool = false):Void
+	{
+		var record:Array<Dynamic> = findNoteRecord(note);
+		if(record == null) return;
+		if(!additive) selectedChartNotes = [];
+		if(toggle && selectedChartNotes.contains(record))
+			selectedChartNotes.remove(record);
+		else if(!selectedChartNotes.contains(record))
+			selectedChartNotes.push(record);
+		curSelectedNote = selectedChartNotes.length > 0 ? selectedChartNotes[selectedChartNotes.length - 1] : null;
+		if(curSelectedNote != null && curSelectedNote[2] == null)
+			curEventSelected = Std.int(curSelectedNote[1].length) - 1;
 		changeEventSelected();
 
 		updateGrid();
 		updateNoteUI();
+	}
+
+	function deleteSelectedNotes():Void
+	{
+		for(record in selectedChartNotes.copy())
+		{
+			if(record.length > 2)
+				_song.notes[curSec].sectionNotes.remove(record);
+			else
+				_song.events.remove(record);
+		}
+		selectedChartNotes = [];
+		curSelectedNote = null;
+		changeEventSelected();
+		updateGrid();
+		updateNoteUI();
+	}
+
+	function moveSelectedNotes(timeDelta:Float, laneDelta:Int):Void
+	{
+		if(selectedChartNotes.length == 0) return;
+		var sectionStart:Float = sectionStartTime();
+		var sectionEnd:Float = Math.max(sectionStart, sectionStartTime(1) - 1);
+		for(record in selectedChartNotes)
+		{
+			record[0] = Math.max(sectionStart, Math.min(sectionEnd, record[0] + timeDelta));
+			if(record.length > 2 && laneDelta != 0)
+			{
+				var lane:Int = Std.int(record[1]) + laneDelta;
+				record[1] = ((lane % 8) + 8) % 8;
+			}
+		}
+		_song.notes[curSec].sectionNotes.sort(sortByTime);
+		if(_song.events != null) _song.events.sort(sortByTime);
+		if(curSelectedNote != null) strumTimeInputText.text = Std.string(curSelectedNote[0]);
+		updateGrid();
+		updateNoteUI();
+	}
+
+	function getQuantizationStepMs():Float
+	{
+		return Conductor.stepCrochet * (16 / quantization);
+	}
+
+	function cycleQuantization(direction:Int):Void
+	{
+		curQuant = (curQuant + direction + quantizations.length) % quantizations.length;
+		quantization = quantizations[curQuant];
+		FlxG.save.data.chartQuantization = quantization;
+		FlxG.save.flush();
 	}
 
 	function deleteNote(note:Note):Void
@@ -2953,6 +3177,7 @@ class ChartingState extends MusicBeatState
 				if (i[0] == note.strumTime && i[1] == noteDataToCheck)
 				{
 					if(i == curSelectedNote) curSelectedNote = null;
+					selectedChartNotes.remove(i);
 					//FlxG.log.add('FOUND EVIL NOTE');
 					_song.notes[curSec].sectionNotes.remove(i);
 					break;
@@ -2970,6 +3195,7 @@ class ChartingState extends MusicBeatState
 						curSelectedNote = null;
 						changeEventSelected();
 					}
+					selectedChartNotes.remove(i);
 					//FlxG.log.add('FOUND EVIL EVENT');
 					_song.events.remove(i);
 					break;
@@ -2977,7 +3203,11 @@ class ChartingState extends MusicBeatState
 			}
 		}
 
+		if(curSelectedNote == null && selectedChartNotes.length > 0)
+			curSelectedNote = selectedChartNotes[selectedChartNotes.length - 1];
+		changeEventSelected();
 		updateGrid();
+		updateNoteUI();
 	}
 
 	public function doANoteThing(cs, d, style){
@@ -3038,6 +3268,7 @@ class ChartingState extends MusicBeatState
 			curSelectedNote = _song.events[_song.events.length - 1];
 			curEventSelected = 0;
 		}
+		selectedChartNotes = [curSelectedNote];
 		changeEventSelected();
 
 		if (FlxG.keys.pressed.CONTROL && noteData > -1)
@@ -3151,6 +3382,112 @@ class ChartingState extends MusicBeatState
 		FlxG.save.flush();
 	}
 
+	function getChartBackupKey():String
+	{
+		var songName:String = Paths.formatToSongPath(_song.song);
+		var difficulty:String = Difficulty.getString();
+		if(difficulty != null && difficulty != Difficulty.getDefault())
+			songName += '-' + Paths.formatToSongPath(difficulty);
+		return songName.length == 0 ? 'untitled' : songName;
+	}
+
+	function createChartBackup(manual:Bool = false):Void
+	{
+		#if sys
+		try
+		{
+			var songName:String = getChartBackupKey();
+			var backupRoot:String = haxe.io.Path.join([lime.system.System.applicationStorageDirectory, 'chart-backups']);
+			if(!FileSystem.exists(backupRoot)) FileSystem.createDirectory(backupRoot);
+			var directory:String = haxe.io.Path.join([backupRoot, songName]);
+			if(!FileSystem.exists(directory)) FileSystem.createDirectory(directory);
+
+			var filename:String = songName + '-' + Std.string(Std.int(Date.now().getTime())) + '.bkp';
+			var path:String = haxe.io.Path.join([directory, filename]);
+			var collision:Int = 1;
+			while(FileSystem.exists(path))
+			{
+				filename = songName + '-' + Std.string(Std.int(Date.now().getTime())) + '-' + collision++ + '.bkp';
+				path = haxe.io.Path.join([directory, filename]);
+			}
+			var chartJson:String = haxe.Json.stringify({song: _song}, "\t");
+			File.saveContent(path, chartJson);
+
+			if(backupRetention > 0)
+			{
+				var files:Array<String> = FileSystem.readDirectory(directory);
+				files = files.filter(function(file:String) return StringTools.endsWith(file, '.bkp'));
+				files.sort(function(a:String, b:String):Int return a < b ? -1 : (a > b ? 1 : 0));
+				while(files.length > backupRetention)
+				{
+					var oldest:String = files.shift();
+					FileSystem.deleteFile(haxe.io.Path.join([directory, oldest]));
+				}
+			}
+			backupElapsed = 0;
+			backupStatus = manual ? 'Saved ' + filename : 'Saved automatically';
+		}
+		catch(error:Dynamic)
+		{
+			backupStatus = 'Failed: ' + Std.string(error);
+			trace('Chart backup failed: ' + Std.string(error));
+		}
+		#else
+		backupStatus = 'Unavailable on this platform';
+		#end
+	}
+
+	function restoreLatestChartBackup():Void
+	{
+		#if sys
+		try
+		{
+			var songName:String = getChartBackupKey();
+			var directory:String = haxe.io.Path.join([
+				lime.system.System.applicationStorageDirectory, 'chart-backups', songName
+			]);
+			if(!FileSystem.exists(directory))
+			{
+				backupStatus = 'No backups found';
+				return;
+			}
+			var files:Array<String> = FileSystem.readDirectory(directory);
+			files = files.filter(function(file:String) return StringTools.endsWith(file, '.bkp'));
+			files.sort(function(a:String, b:String):Int return a < b ? -1 : (a > b ? 1 : 0));
+			if(files.length == 0)
+			{
+				backupStatus = 'No backups found';
+				return;
+			}
+
+			var latest:String = haxe.io.Path.join([directory, files[files.length - 1]]);
+			openSubState(new Prompt('Restore the latest chart backup? Current unsaved edits will be replaced.', 0, function()
+			{
+				try
+				{
+					var restored:SwagSong = Song.parseJSONshit(File.getContent(latest));
+					if(restored == null || restored.notes == null)
+						throw 'The backup does not contain a valid 0.7.3 chart.';
+					PlayState.SONG = restored;
+					MusicBeatState.resetState();
+				}
+				catch(error:Dynamic)
+				{
+					backupStatus = 'Restore failed: ' + Std.string(error);
+					trace('Chart backup restore failed: ' + Std.string(error));
+				}
+			}, null, ignoreWarnings));
+		}
+		catch(error:Dynamic)
+		{
+			backupStatus = 'Restore failed: ' + Std.string(error);
+			trace('Chart backup lookup failed: ' + Std.string(error));
+		}
+		#else
+		backupStatus = 'Unavailable on this platform';
+		#end
+	}
+
 	function clearEvents() {
 		_song.events = [];
 		updateGrid();
@@ -3158,6 +3495,7 @@ class ChartingState extends MusicBeatState
 
 	private function saveLevel()
 	{
+		createChartBackup();
 		if(_song.events != null && _song.events.length > 1) _song.events.sort(sortByTime);
 		var json = {
 			"song": _song
